@@ -36,7 +36,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "lint": "expo lint",
     "apk": "expo prebuild --platform android --no-install && cd android && ANDROID_HOME=$HOME/Library/Android/sdk EXPO_PUBLIC_API_URL=https://pense-bete-foyer.netlify.app NODE_ENV=production ./gradlew assembleRelease && mkdir -p ../public && cp app/build/outputs/apk/release/app-release.apk ../public/pense-bete.apk",
-    "deploy": "expo export --platform web && npx --yes netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions"
+    "deploy": "EXPO_PUBLIC_APK_URL=https://github.com/libetl/pense-bete/releases/latest/download/pense-bete.apk expo export --platform web && rm -f dist/pense-bete.apk && npx --yes netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions"
   },
   "private": true
 }

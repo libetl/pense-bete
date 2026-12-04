@@ -73,13 +73,12 @@ src/
 ```bash
 # the Netlify site needs NETLIFY_DATABASE_URL (Neon pooled connection string);
 # build locally and deploy the output + functions:
-npx expo export --platform web
-netlify deploy --prod --no-build --dir dist --functions netlify/functions
+npm run deploy   # = expo export (with the APK link) + netlify deploy --prod --no-build --dir dist --functions netlify/functions
 ```
 
 ## Android (phone + Google TV)
 
-- `npm run apk` builds a signed release APK (`public/pense-bete.apk`) pointing at the deployed API; `npm run deploy` publishes it with the web app at `/pense-bete.apk`.
+- `npm run apk` builds a signed release APK (`public/pense-bete.apk`) pointing at the deployed API. Publish it as the `pense-bete.apk` asset of a GitHub release: the web app links to `releases/latest/download/pense-bete.apk` (sign-in screen, and a 📦 header button in Android / Google TV browsers). `npm run deploy` sets that link and leaves the APK out of the Netlify upload.
 - Signing key: `~/.pense-bete/release.keystore` + `keystore.properties` (outside the repo, keep a backup: every update must be signed with it).
 - `plugins/withPenseBeteAndroid.js` (applied by `expo prebuild`): release signing, ARM-only ABIs, Google TV launcher + banner, no touchscreen requirement, 10-minute Gradle wrapper timeout.
 - On TV (`Platform.isTV`): 2 larger columns, 1.5× text/icons, blue focus ring for D-pad navigation.
