@@ -10,7 +10,11 @@ import { useStore } from '../lib/store';
 import { C, ui } from '../lib/theme';
 
 /** Household title, signed-in member, help and (dev only) simulated "+1 day", shared by every tab. */
-export function ScreenHeader() {
+/**
+ * @param focusDownTo TV: native tag of the element the remote focus goes to when pressing down from the
+ *   header buttons (e.g. the selected category), instead of whatever element is geometrically closest.
+ */
+export function ScreenHeader({ focusDownTo }: { focusDownTo?: number | null } = {}) {
   const { house, me, items, today, reload, showToast } = useStore();
   const [help, setHelp] = useState(false);
   if (!house || !me) return null;
@@ -45,13 +49,14 @@ export function ScreenHeader() {
             </View>
           </View>
         </View>
-        <Focusable style={s.round} onPress={() => setHelp(true)} accessibilityRole="button" accessibilityLabel="Aide">
+        <Focusable style={s.round} nextFocusDown={focusDownTo ?? undefined} onPress={() => setHelp(true)} accessibilityRole="button" accessibilityLabel="Aide">
           <Text style={s.roundTxt}>?</Text>
         </Focusable>
         {/* Android phone / Google TV browsing the web app: offer the native app */}
         {apkUrl && (
           <Focusable
             style={s.round}
+            nextFocusDown={focusDownTo ?? undefined}
             onPress={() => Linking.openURL(apkUrl)}
             accessibilityRole="link"
             accessibilityLabel="Télécharger l’appli Android"
@@ -60,7 +65,7 @@ export function ScreenHeader() {
           </Focusable>
         )}
         {__DEV__ && (
-          <Focusable style={s.round} onPress={nextDay} accessibilityRole="button" accessibilityLabel="Simuler le jour suivant (dev)">
+          <Focusable style={s.round} nextFocusDown={focusDownTo ?? undefined} onPress={nextDay} accessibilityRole="button" accessibilityLabel="Simuler le jour suivant (dev)">
             <Text style={s.roundTxt}>+1j</Text>
           </Focusable>
         )}
@@ -78,7 +83,7 @@ export function ScreenHeader() {
               🚨 1 tap sur un pense-bête renforcé depuis la veille : urgence.{'\n'}
               ⏰ Double tap : à faire avant de rentrer demain soir, sinon urgence le surlendemain.{'\n'}
               🚨 Triple tap : urgence, provision indispensable manquante.{'\n'}
-              ✏️ {IS_TV ? 'Bouton « ⋯ » de la barre du bas' : 'Appui long'} : statistiques, éditer, réinitialiser ou supprimer la tuile.{'\n\n'}
+              ✏️ {IS_TV ? 'Appui long sur OK, ou bouton « ⋯ » de la barre du bas' : 'Appui long'} : statistiques, éditer, réinitialiser ou supprimer la tuile.{'\n\n'}
               Les jours d’affilée se calculent tout seuls d’après la date de vos derniers taps.
             </Text>
             <View style={s.helpClose}>

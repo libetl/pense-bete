@@ -4,6 +4,7 @@ import { tappers } from '../lib/db';
 import type { Provision } from '../lib/db';
 import { TapperBadges } from './TapperBadges';
 import { FOCUS_RING, tv, useFocusRing } from '../lib/tv';
+import { isLongSelectRelease } from '../lib/tvRemote';
 import { TILE, tileSub } from '../lib/theme';
 
 /** Delay used to tell a single tap from a double/triple tap. */
@@ -33,9 +34,11 @@ type Props = {
   onBadgePress?: (name: string) => void;
   /** TV: the remote focus landed on this tile (its menu is then reachable from the toolbar). */
   onFocus?: () => void;
+  /** TV: the remote focus left this tile. */
+  onBlur?: () => void;
 };
 
-export function Tile({ item, width, onTaps, onLongPress, onBadgePress, onFocus }: Props) {
+export function Tile({ item, width, onTaps, onLongPress, onBadgePress, onFocus, onBlur }: Props) {
   const count = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const v = TILE[item.status];
@@ -50,6 +53,8 @@ export function Tile({ item, width, onTaps, onLongPress, onBadgePress, onFocus }
   );
 
   const press = () => {
+    // TV: releasing OK after a long press (menu opened) is not a tap
+    if (isLongSelectRelease()) return;
     count.current += 1;
     if (timer.current) clearTimeout(timer.current);
     const fire = () => {
@@ -84,6 +89,7 @@ export function Tile({ item, width, onTaps, onLongPress, onBadgePress, onFocus }
         onPress={press}
         {...focusProps}
         onFocus={() => { focusProps.onFocus(); onFocus?.(); }}
+        onBlur={() => { focusProps.onBlur(); onBlur?.(); }}
         // Android: ripple from the touch point, still spreading while the finger is held (long press feedback)
         android_ripple={{ color: v.fg + '33', foreground: true }}
         onLongPress={onLongPress}

@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useMemo, useState, type ComponentRef, type Ref } from 'react';
+import { findNodeHandle, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Collapsible } from '../../components/Collapsible';
 import { PersonCard } from '../../components/PersonCard';
@@ -13,6 +13,7 @@ import { Toolbar } from '../../components/Toolbar';
 import { TvScrollArrows } from '../../components/TvScrollArrows';
 import { useGridFormat } from '../../lib/layout';
 import { FOCUS_RING, IS_TV, useFocusRing } from '../../lib/tv';
+import { useTvLongSelect } from '../../lib/tvRemote';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { useConfirm } from '../../components/ConfirmDialog';
 import * as db from '../../lib/db';
@@ -33,8 +34,17 @@ export default function TilesScreen() {
   const wide = format.name === 'wide';
   const [cat, setCat] = useState('all');
   const [menuItem, setMenuItem] = useState<Provision | null>(null);
-  // TV has no long press on the remote: the toolbar opens the menu of the last tile the focus was on
+  // TV: the toolbar "⋯" opens the menu of the last tile the focus was on; a long press on OK opens the
+  // menu of the tile that has the focus right now (none while the focus is on chips, header or toolbar)
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [focusNowId, setFocusNowId] = useState<string | null>(null);
+  // TV: pressing down from the header lands on the selected category, not the geometrically closest one
+  const [selectedChipTag, setSelectedChipTag] = useState<number | null>(null);
+  // (native tags only exist on Android/iOS: findNodeHandle throws on the web, where it is not needed anyway)
+  const selectedChipRef = useCallback(
+    (node: ChipNode | null) => setSelectedChipTag((IS_TV && node && findNodeHandle(node)) || null),
+    [],
+  );
   // TV scroll indicators: where we are in the list, and how much there is
   const [scroll, setScroll] = useState({ y: 0, viewH: 0, contentH: 0 });
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -49,6 +59,10 @@ export default function TilesScreen() {
   const missing = useMemo(() => items.filter(i => i.status !== 'ok'), [items]);
   const urgent = items.filter(i => i.status === 'urgent');
   const focusedTile = items.find(i => i.id === focusedId) ?? null;
+  useTvLongSelect(() => {
+    const tile = resident ? items.find(i => i.id === focusNowId) : undefined;
+    if (tile) setMenuItem(tile);
+  });
   const pinned = items.filter(i => i.status === 'pink3');
   const shown = useMemo(() => {
     let list = resident ? items : missing;
@@ -93,7 +107,7 @@ export default function TilesScreen() {
   return (
     <SafeAreaView style={ui.root} edges={['top']}>
       <View style={[ui.wrap, { maxWidth: format.maxWidth }]}>
-        <ScreenHeader />
+        <ScreenHeader focusDownTo={selectedChipTag} />
         <ScrollView
           contentContainerStyle={{ padding: 16, paddingBottom: 32, paddingRight: IS_TV ? 120 : 16 }}
           onScroll={onScroll}
@@ -114,7 +128,7 @@ export default function TilesScreen() {
             </View>
           </Collapsible>
 
-          <CategoryChips value={cat} onChange={setCat} wide={wide} />
+          <CategoryChips value={cat} onChange={setCat} wide={wide} selectedRef={selectedChipRef} />
 
           <TileGrid
             items={shown}
@@ -125,7 +139,8 @@ export default function TilesScreen() {
                 onTaps={k => onTaps(i, k)}
                 onLongPress={resident ? () => setMenuItem(i) : undefined}
                 onBadgePress={name => setPerson({ name, item: i })}
-                onFocus={() => setFocusedId(i.id)}
+                onFocus={() => { setFocusedId(i.id); setFocusNowId(i.id); }}
+                onBlur={() => setFocusNowId(id => (id === i.id ? null : id))}
               />
             )}
           />
@@ -177,9 +192,19 @@ export default function TilesScreen() {
 }
 
 /** Category filters: one scrollable row on mobile / TV; wrapped, centered and roomier on wide screens. */
-function CategoryChips({ value, onChange, wide }: { value: string; onChange: (id: string) => void; wide: boolean }) {
+type ChipNode = ComponentRef<typeof Pressable>;
+type ChipsProps = { value: string; onChange: (id: string) => void; wide: boolean; selectedRef?: Ref<ChipNode> };
+
+function CategoryChips({ value, onChange, wide, selectedRef }: ChipsProps) {
   const chips = CATEGORIES.map(c => (
-    <CategoryChip key={c.id} category={c} selected={value === c.id} wide={wide} onPress={() => onChange(c.id)} />
+    <CategoryChip
+      key={c.id}
+      category={c}
+      selected={value === c.id}
+      wide={wide}
+      onPress={() => onChange(c.id)}
+      chipRef={value === c.id ? selectedRef : undefined}
+    />
   ));
   if (wide) return <View style={s.chipsWide}>{chips}</View>;
   return (
@@ -189,13 +214,16 @@ function CategoryChips({ value, onChange, wide }: { value: string; onChange: (id
   );
 }
 
-type ChipProps = { category: (typeof CATEGORIES)[number]; selected: boolean; wide: boolean; onPress: () => void };
+type ChipProps = {
+  category: (typeof CATEGORIES)[number]; selected: boolean; wide: boolean; onPress: () => void; chipRef?: Ref<ChipNode>;
+};
 
 /** One category filter; shows the D-pad focus ring on TV, like the tiles. */
-function CategoryChip({ category: c, selected, wide, onPress }: ChipProps) {
+function CategoryChip({ category: c, selected, wide, onPress, chipRef }: ChipProps) {
   const { focused, focusProps } = useFocusRing();
   return (
     <Pressable
+      ref={chipRef}
       onPress={onPress}
       {...focusProps}
       accessibilityRole="button"
