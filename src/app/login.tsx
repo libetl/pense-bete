@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn } from '../components/Btn';
+import { APK_URL } from '../lib/apk';
 import * as db from '../lib/db';
 import { useStore } from '../lib/store';
 import { C, ui } from '../lib/theme';
@@ -135,9 +136,6 @@ export default function Login() {
     </SafeAreaView>
   );
 }
-
-/** Signed Android APK (EAS build artifact), set at web build time; the link is hidden until then. */
-const APK_URL = process.env.EXPO_PUBLIC_APK_URL;
 
 const s = StyleSheet.create({
   // Fixed height so the row does not jump when the code field appears

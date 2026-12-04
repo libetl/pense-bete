@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { APK_URL, isAndroidBrowser } from '../lib/apk';
 import * as db from '../lib/db';
 import { MemberBadge } from './MemberBadge';
 import { useStore } from '../lib/store';
@@ -11,6 +12,7 @@ export function ScreenHeader() {
   const [help, setHelp] = useState(false);
   if (!house || !me) return null;
   const missing = items.filter(i => i.status !== 'ok').length;
+  const apkUrl = isAndroidBrowser() ? APK_URL : undefined;
 
   const [y, m, d] = today.split('-').map(Number);
   const dateLabel = new Date(y, m - 1, d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -43,6 +45,17 @@ export function ScreenHeader() {
         <Pressable style={s.round} onPress={() => setHelp(true)} accessibilityLabel="Aide">
           <Text style={s.roundTxt}>?</Text>
         </Pressable>
+        {/* Android phone / Google TV browsing the web app: offer the native app */}
+        {apkUrl && (
+          <Pressable
+            style={s.round}
+            onPress={() => Linking.openURL(apkUrl)}
+            accessibilityRole="link"
+            accessibilityLabel="Télécharger l’appli Android"
+          >
+            <Text style={s.roundIcon}>📦</Text>
+          </Pressable>
+        )}
         {__DEV__ && (
           <Pressable style={s.round} onPress={nextDay} accessibilityLabel="Simuler le jour suivant (dev)">
             <Text style={s.roundTxt}>+1j</Text>
@@ -81,6 +94,7 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center',
   },
   roundTxt: { fontWeight: '700', color: '#475569' },
+  roundIcon: { fontSize: 18 },
   overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'center', padding: 24 },
   sheet: { backgroundColor: '#fff', borderRadius: 18, padding: 20, maxWidth: 560, width: '100%', alignSelf: 'center' },
   help: { marginTop: 12, lineHeight: 24, color: '#334155' },
