@@ -1,0 +1,172 @@
+import * as Clipboard from 'expo-clipboard';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Btn } from '../../components/Btn';
+import { MemberBadge } from '../../components/MemberBadge';
+import { ScreenHeader } from '../../components/ScreenHeader';
+import * as db from '../../lib/db';
+import type { Member, Role } from '../../lib/db';
+import { useConfirm } from '../../components/ConfirmDialog';
+import { useStore } from '../../lib/store';
+import { C, ui } from '../../lib/theme';
+
+export default function FoyerScreen() {
+  const { house, members, me, reload, showToast } = useStore();
+  const confirm = useConfirm();
+  const [houseName, setHouseName] = useState(house?.name ?? '');
+  // Resync the field when another household is shown (React's "adjust state during render" pattern)
+  const [shownHouseId, setShownHouseId] = useState(house?.id);
+  if (house && house.id !== shownHouseId) {
+    setShownHouseId(house.id);
+    setHouseName(house.name);
+  }
+  if (!house || !me) return null;
+  const renamed = houseName.trim() && houseName.trim() !== house.name;
+  const resident = me.role === 'resident';
+
+  const copyCode = async () => {
+    await Clipboard.setStringAsync(house.invite_code);
+    showToast('📋 Code copié', `${house.invite_code} est dans le presse-papiers.`);
+  };
+
+  const rename = async () => {
+    const n = houseName.trim();
+    if (!n || n === house.name) return;
+    await db.renameHousehold(house.id, n);
+    await reload();
+    showToast('🏠 Foyer renommé', `Il s’appelle désormais « ${n} ».`);
+  };
+
+  const signOut = async () => {
+    await db.signOut();
+    await reload();
+  };
+
+  const remove = async (m: Member) => {
+    if (m.id === me.id) return showToast('Impossible', 'Vous ne pouvez pas vous retirer vous-même.');
+    if (await confirm(`Retirer ${m.display_name} ?`, 'Ce membre n’aura plus accès au foyer.', 'Retirer')) {
+      await db.removeMember(m.id);
+      await reload();
+    }
+  };
+
+  const changeRole = async (m: Member, role: Role) => {
+    if (m.role === role) return;
+    try {
+      await db.setMemberRole(m.id, role);
+    } catch (e) {
+      return showToast('Changement impossible', e instanceof Error ? e.message : String(e));
+    }
+    await reload();
+    showToast(
+      role === 'resident' ? `🏠 ${m.display_name} a emménagé` : `👋 ${m.display_name} est désormais invité·e`,
+      role === 'resident' ? 'Il ou elle peut taper les tuiles et gérer le foyer.' : 'Lecture seule et messages uniquement.',
+    );
+  };
+
+  const resetAll = async () => {
+    if (await confirm('Supprimer le foyer ?', 'Toutes les provisions, membres et messages seront effacés. Action irréversible.')) {
+      await db.resetHousehold(house.id);
+      await reload();
+    }
+  };
+
+  return (
+    <SafeAreaView style={ui.root} edges={['top']}>
+      <View style={ui.wrap}>
+        <ScreenHeader />
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+          <Text style={ui.h2}>Nom du foyer</Text>
+          {resident ? (
+            <View style={s.renameRow}>
+              <TextInput
+                style={[ui.input, { flex: 1, marginBottom: 0 }]}
+                value={houseName}
+                onChangeText={setHouseName}
+                onSubmitEditing={rename}
+                maxLength={40}
+                accessibilityLabel="Nom du foyer"
+              />
+              <Btn primary label="Renommer" onPress={rename} disabled={!renamed} />
+            </View>
+          ) : (
+            <Text style={{ color: C.text, fontSize: 16 }}>{house.name}</Text>
+          )}
+
+          <Text style={ui.h2}>Code d’invitation</Text>
+          <Pressable style={s.codeBox} onPress={copyCode} accessibilityRole="button" accessibilityLabel="Copier le code d'invitation">
+            <Text style={s.code}>{house.invite_code}</Text>
+            <Text style={{ color: C.muted }}>📋 Copier</Text>
+          </Pressable>
+          <Text style={s.codeHint}>
+            À la connexion, la personne coche « J’ai une invitation » et saisit ce code : elle rejoint le foyer en invitée,
+            puis un habitant peut la faire passer habitante dans la liste des membres.
+          </Text>
+
+          <Text style={ui.h2}>Membres</Text>
+          {members.map(m => (
+            <Pressable
+              key={m.id}
+              style={ui.checkRow}
+              onLongPress={resident ? () => remove(m) : undefined}
+            >
+              <View style={s.badge}><MemberBadge name={m.display_name} /></View>
+              {resident && m.id !== me.id ? (
+                <>
+                  <Text style={{ flex: 1, color: C.text }}>{m.display_name}</Text>
+                  {ROLES.map(x => (
+                    <Pressable
+                      key={x}
+                      style={s.roleCheck}
+                      onPress={() => changeRole(m, x)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: m.role === x }}
+                      accessibilityLabel={`${m.display_name} : ${ROLE_LABEL[x]}`}
+                      hitSlop={6}
+                    >
+                      <Text style={s.checkBox}>{m.role === x ? '☑' : '☐'}</Text>
+                      <Text style={{ color: C.text }}>{ROLE_LABEL[x]}</Text>
+                    </Pressable>
+                  ))}
+                  <Text onPress={() => remove(m)} style={{ color: C.red }} accessibilityRole="button">Retirer</Text>
+                </>
+              ) : (
+                <Text style={{ flex: 1, color: C.text }}>
+                  {m.display_name}{m.id === me.id ? ' (vous)' : ''} — {ROLE_LABEL[m.role]}
+                </Text>
+              )}
+            </Pressable>
+          ))}
+
+          {resident && (
+            <>
+              <Text style={[ui.h2, { marginTop: 32 }]}>Zone sensible</Text>
+              <Btn danger label="Supprimer le foyer" onPress={resetAll} />
+            </>
+          )}
+
+          <View style={{ marginTop: 32 }}>
+            <Btn label={`↩ Se déconnecter (${me.display_name})`} onPress={signOut} />
+          </View>
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const ROLES: Role[] = ['resident', 'guest'];
+const ROLE_LABEL: Record<Role, string> = { resident: 'Habitant', guest: 'Invité' };
+
+const s = StyleSheet.create({
+  badge: { marginRight: 10 },
+  roleCheck: { flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: 14 },
+  checkBox: { fontSize: 20, color: C.pink },
+  codeHint: { color: C.muted, fontSize: 13, lineHeight: 19, marginTop: 6 },
+  codeBox: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff',
+    borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 14,
+  },
+  renameRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  code: { fontSize: 22, fontWeight: '800', color: C.pink, letterSpacing: 1 },
+});

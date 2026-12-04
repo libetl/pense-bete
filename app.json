@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "Pense-Bête",
+    "slug": "pense-bete",
+    "scheme": "pensebete",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.pensebete.app"
+    },
+    "android": {
+      "package": "com.pensebete.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FCE7F3",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pense-Bête utilise vos photos pour illustrer les tuiles de provisions."
+        }
+      ],
+      "./plugins/withPenseBeteAndroid",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "7156e0a5-471f-4224-be0f-31390a34305a"
+      }
+    },
+    "owner": "libetl"
+  }
+}
