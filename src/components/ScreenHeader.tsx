@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { APK_URL, isAndroidBrowser } from '../lib/apk';
 import * as db from '../lib/db';
+import { IS_TV } from '../lib/tv';
+import { Btn } from './Btn';
+import { Focusable } from './Focusable';
 import { MemberBadge } from './MemberBadge';
 import { useStore } from '../lib/store';
 import { C, ui } from '../lib/theme';
@@ -42,29 +45,30 @@ export function ScreenHeader() {
             </View>
           </View>
         </View>
-        <Pressable style={s.round} onPress={() => setHelp(true)} accessibilityLabel="Aide">
+        <Focusable style={s.round} onPress={() => setHelp(true)} accessibilityRole="button" accessibilityLabel="Aide">
           <Text style={s.roundTxt}>?</Text>
-        </Pressable>
+        </Focusable>
         {/* Android phone / Google TV browsing the web app: offer the native app */}
         {apkUrl && (
-          <Pressable
+          <Focusable
             style={s.round}
             onPress={() => Linking.openURL(apkUrl)}
             accessibilityRole="link"
             accessibilityLabel="Télécharger l’appli Android"
           >
             <Text style={s.roundIcon}>📦</Text>
-          </Pressable>
+          </Focusable>
         )}
         {__DEV__ && (
-          <Pressable style={s.round} onPress={nextDay} accessibilityLabel="Simuler le jour suivant (dev)">
+          <Focusable style={s.round} onPress={nextDay} accessibilityRole="button" accessibilityLabel="Simuler le jour suivant (dev)">
             <Text style={s.roundTxt}>+1j</Text>
-          </Pressable>
+          </Focusable>
         )}
       </View>
 
       <Modal visible={help} transparent animationType="fade" onRequestClose={() => setHelp(false)}>
-        <Pressable style={s.overlay} onPress={() => setHelp(false)}>
+        {/* The backdrop closes on touch, but is not a D-pad focus target */}
+        <Pressable style={s.overlay} onPress={() => setHelp(false)} focusable={false}>
           <View style={s.sheet}>
             <Text style={ui.title}>Comment ça marche</Text>
             <Text style={s.help}>
@@ -74,9 +78,12 @@ export function ScreenHeader() {
               🚨 1 tap sur un pense-bête renforcé depuis la veille : urgence.{'\n'}
               ⏰ Double tap : à faire avant de rentrer demain soir, sinon urgence le surlendemain.{'\n'}
               🚨 Triple tap : urgence, provision indispensable manquante.{'\n'}
-              ✏️ Appui long : éditer, réinitialiser ou supprimer la tuile.{'\n\n'}
+              ✏️ {IS_TV ? 'Bouton « ⋯ » de la barre du bas' : 'Appui long'} : statistiques, éditer, réinitialiser ou supprimer la tuile.{'\n\n'}
               Les jours d’affilée se calculent tout seuls d’après la date de vos derniers taps.
             </Text>
+            <View style={s.helpClose}>
+              <Btn label="Fermer" onPress={() => setHelp(false)} preferredFocus />
+            </View>
           </View>
         </Pressable>
       </Modal>
@@ -98,4 +105,5 @@ const s = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'center', padding: 24 },
   sheet: { backgroundColor: '#fff', borderRadius: 18, padding: 20, maxWidth: 560, width: '100%', alignSelf: 'center' },
   help: { marginTop: 12, lineHeight: 24, color: '#334155' },
+  helpClose: { alignItems: 'flex-end', marginTop: 16 },
 });

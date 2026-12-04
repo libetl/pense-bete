@@ -2,15 +2,20 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import { C } from '../lib/theme';
 import { FOCUS_RING, tv, useFocusRing } from '../lib/tv';
 
-type Props = { label: string; onPress: () => void; primary?: boolean; danger?: boolean; disabled?: boolean };
+type Props = {
+  label: string; onPress: () => void; primary?: boolean; danger?: boolean; disabled?: boolean;
+  /** TV: the remote focus starts on this button when it appears (e.g. in a modal). */
+  preferredFocus?: boolean;
+};
 
-export function Btn({ label, onPress, primary, danger, disabled }: Props) {
+export function Btn({ label, onPress, primary, danger, disabled, preferredFocus }: Props) {
   const { focused, focusProps } = useFocusRing();
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       {...focusProps}
+      hasTVPreferredFocus={preferredFocus}
       accessibilityRole="button"
       style={({ pressed }) => [s.btn, primary && s.primary, danger && s.danger, (pressed || disabled) && { opacity: 0.6 }, focused && FOCUS_RING]}
     >

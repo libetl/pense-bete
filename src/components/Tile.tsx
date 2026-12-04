@@ -31,9 +31,11 @@ type Props = {
   onTaps: (count: number) => void;
   onLongPress?: () => void;
   onBadgePress?: (name: string) => void;
+  /** TV: the remote focus landed on this tile (its menu is then reachable from the toolbar). */
+  onFocus?: () => void;
 };
 
-export function Tile({ item, width, onTaps, onLongPress, onBadgePress }: Props) {
+export function Tile({ item, width, onTaps, onLongPress, onBadgePress, onFocus }: Props) {
   const count = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const v = TILE[item.status];
@@ -81,6 +83,9 @@ export function Tile({ item, width, onTaps, onLongPress, onBadgePress }: Props) 
         {...webProps}
         onPress={press}
         {...focusProps}
+        onFocus={() => { focusProps.onFocus(); onFocus?.(); }}
+        // Android: ripple from the touch point, still spreading while the finger is held (long press feedback)
+        android_ripple={{ color: v.fg + '33', foreground: true }}
         onLongPress={onLongPress}
         delayLongPress={450}
         accessibilityRole="button"

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Focusable } from './Focusable';
 import { C } from '../lib/theme';
 
 /** Delay before the destructive button reacts, so a hurried double tap can't go straight through. */
@@ -42,15 +43,16 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={confirm}>
       {children}
       <Modal visible={!!req} transparent animationType="fade" onRequestClose={() => answer(false)}>
-        <Pressable style={s.overlay} onPress={() => answer(false)} accessibilityLabel="Annuler">
-          <Pressable style={s.card} onPress={() => {}} accessibilityRole="alert">
+        <Pressable style={s.overlay} onPress={() => answer(false)} accessibilityLabel="Annuler" focusable={false}>
+          <Pressable style={s.card} onPress={() => {}} accessibilityRole="alert" focusable={false}>
             <Text style={s.title}>⚠️ {req?.title}</Text>
             <Text style={s.message}>{req?.message}</Text>
             <View style={s.row}>
-              <Pressable style={[s.btn, s.cancel]} onPress={() => answer(false)} accessibilityRole="button">
+              {/* TV: focus starts on Cancel, so a stray OK press never confirms a deletion */}
+              <Focusable style={[s.btn, s.cancel]} onPress={() => answer(false)} accessibilityRole="button" hasTVPreferredFocus>
                 <Text style={s.cancelTxt}>Annuler</Text>
-              </Pressable>
-              <Pressable
+              </Focusable>
+              <Focusable
                 style={[s.btn, s.danger, !armed && { opacity: 0.5 }]}
                 onPress={() => armed && answer(true)}
                 disabled={!armed}
@@ -58,7 +60,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 accessibilityState={{ disabled: !armed }}
               >
                 <Text style={s.dangerTxt}>{req?.okLabel}</Text>
-              </Pressable>
+              </Focusable>
             </View>
           </Pressable>
         </Pressable>

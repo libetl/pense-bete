@@ -15,7 +15,8 @@ export type ToolbarAction = {
 export function Toolbar({ actions }: { actions: ToolbarAction[] }) {
   return (
     <View style={s.bar} accessibilityRole="toolbar">
-      {actions.map(a => <ToolbarButton key={a.label} action={a} />)}
+      {/* Keyed by icon: labels can change (e.g. the TV tile menu shows the focused tile's name) */}
+      {actions.map(a => <ToolbarButton key={a.icon} action={a} />)}
     </View>
   );
 }

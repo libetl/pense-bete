@@ -12,7 +12,7 @@ import { TileMenu } from '../../components/TileMenu';
 import { Toolbar } from '../../components/Toolbar';
 import { TvScrollArrows } from '../../components/TvScrollArrows';
 import { useGridFormat } from '../../lib/layout';
-import { IS_TV } from '../../lib/tv';
+import { FOCUS_RING, IS_TV, useFocusRing } from '../../lib/tv';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { useConfirm } from '../../components/ConfirmDialog';
 import * as db from '../../lib/db';
@@ -33,6 +33,8 @@ export default function TilesScreen() {
   const wide = format.name === 'wide';
   const [cat, setCat] = useState('all');
   const [menuItem, setMenuItem] = useState<Provision | null>(null);
+  // TV has no long press on the remote: the toolbar opens the menu of the last tile the focus was on
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   // TV scroll indicators: where we are in the list, and how much there is
   const [scroll, setScroll] = useState({ y: 0, viewH: 0, contentH: 0 });
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -46,6 +48,7 @@ export default function TilesScreen() {
 
   const missing = useMemo(() => items.filter(i => i.status !== 'ok'), [items]);
   const urgent = items.filter(i => i.status === 'urgent');
+  const focusedTile = items.find(i => i.id === focusedId) ?? null;
   const pinned = items.filter(i => i.status === 'pink3');
   const shown = useMemo(() => {
     let list = resident ? items : missing;
@@ -122,6 +125,7 @@ export default function TilesScreen() {
                 onTaps={k => onTaps(i, k)}
                 onLongPress={resident ? () => setMenuItem(i) : undefined}
                 onBadgePress={name => setPerson({ name, item: i })}
+                onFocus={() => setFocusedId(i.id)}
               />
             )}
           />
@@ -148,6 +152,13 @@ export default function TilesScreen() {
                 onPress: () => router.push('/checklist'),
               },
               { icon: '＋', label: 'Ajouter', accessibilityLabel: 'Ajouter une provision', onPress: () => router.push('/provision') },
+              ...(IS_TV
+                ? [{
+                    icon: '⋯', label: focusedTile?.name ?? 'Tuile',
+                    accessibilityLabel: focusedTile ? `Menu de la tuile ${focusedTile.name}` : 'Menu de la tuile',
+                    disabled: !focusedTile, onPress: () => focusedTile && setMenuItem(focusedTile),
+                  }]
+                : []),
             ]}
           />
         )}
@@ -168,11 +179,7 @@ export default function TilesScreen() {
 /** Category filters: one scrollable row on mobile / TV; wrapped, centered and roomier on wide screens. */
 function CategoryChips({ value, onChange, wide }: { value: string; onChange: (id: string) => void; wide: boolean }) {
   const chips = CATEGORIES.map(c => (
-    <Pressable key={c.id} onPress={() => onChange(c.id)} style={[ui.chip, wide && s.chipWide, value === c.id && ui.chipOn]}>
-      <Text style={[s.chipTxt, wide && s.chipWideTxt, value === c.id && { color: '#fff' }]}>
-        {c.emoji} {c.label}
-      </Text>
-    </Pressable>
+    <CategoryChip key={c.id} category={c} selected={value === c.id} wide={wide} onPress={() => onChange(c.id)} />
   ));
   if (wide) return <View style={s.chipsWide}>{chips}</View>;
   return (
@@ -182,7 +189,32 @@ function CategoryChips({ value, onChange, wide }: { value: string; onChange: (id
   );
 }
 
+type ChipProps = { category: (typeof CATEGORIES)[number]; selected: boolean; wide: boolean; onPress: () => void };
+
+/** One category filter; shows the D-pad focus ring on TV, like the tiles. */
+function CategoryChip({ category: c, selected, wide, onPress }: ChipProps) {
+  const { focused, focusProps } = useFocusRing();
+  return (
+    <Pressable
+      onPress={onPress}
+      {...focusProps}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      style={[ui.chip, wide && s.chipWide, selected && ui.chipOn, focused && s.chipFocus, focused && wide && s.chipWideFocus]}
+    >
+      <Text style={[s.chipTxt, wide && s.chipWideTxt, selected && { color: '#fff' }]}>
+        {c.emoji} {c.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 const s = StyleSheet.create({
+  // Thicker border with padding reduced by the same amount: the chip keeps its size, neighbours don't move
+  chipFocus: {
+    ...FOCUS_RING, borderWidth: 3, paddingVertical: 6, paddingHorizontal: 12, transform: [{ scale: 1.1 }], zIndex: 1,
+  },
+  chipWideFocus: { paddingVertical: 8, paddingHorizontal: 18 },
   chipTxt: { color: '#475569', fontWeight: '600' },
   chipsWide: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 4, marginBottom: 20 },
   chipWide: { paddingVertical: 10, paddingHorizontal: 20, borderRadius: 24, marginRight: 0, marginBottom: 0 },

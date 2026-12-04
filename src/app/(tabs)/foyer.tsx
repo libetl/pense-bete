@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn } from '../../components/Btn';
+import { Focusable } from '../../components/Focusable';
 import { MemberBadge } from '../../components/MemberBadge';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import * as db from '../../lib/db';
@@ -10,6 +11,7 @@ import type { Member, Role } from '../../lib/db';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { useStore } from '../../lib/store';
 import { C, ui } from '../../lib/theme';
+import { FOCUS_RING, IS_TV } from '../../lib/tv';
 
 export default function FoyerScreen() {
   const { house, members, me, reload, showToast } = useStore();
@@ -95,10 +97,10 @@ export default function FoyerScreen() {
           )}
 
           <Text style={ui.h2}>Code d’invitation</Text>
-          <Pressable style={s.codeBox} onPress={copyCode} accessibilityRole="button" accessibilityLabel="Copier le code d'invitation">
+          <Focusable style={s.codeBox} focusStyle={s.codeBoxFocus} onPress={copyCode} accessibilityRole="button" accessibilityLabel="Copier le code d'invitation">
             <Text style={s.code}>{house.invite_code}</Text>
             <Text style={{ color: C.muted }}>📋 Copier</Text>
-          </Pressable>
+          </Focusable>
           <Text style={s.codeHint}>
             À la connexion, la personne coche « J’ai une invitation » et saisit ce code : elle rejoint le foyer en invitée,
             puis un habitant peut la faire passer habitante dans la liste des membres.
@@ -110,15 +112,18 @@ export default function FoyerScreen() {
               key={m.id}
               style={ui.checkRow}
               onLongPress={resident ? () => remove(m) : undefined}
+              // TV: the row itself is only a long-press target, its buttons carry the D-pad focus
+              focusable={!IS_TV}
             >
               <View style={s.badge}><MemberBadge name={m.display_name} /></View>
               {resident && m.id !== me.id ? (
                 <>
                   <Text style={{ flex: 1, color: C.text }}>{m.display_name}</Text>
                   {ROLES.map(x => (
-                    <Pressable
+                    <Focusable
                       key={x}
                       style={s.roleCheck}
+                      focusStyle={s.smallFocus}
                       onPress={() => changeRole(m, x)}
                       accessibilityRole="radio"
                       accessibilityState={{ checked: m.role === x }}
@@ -127,9 +132,11 @@ export default function FoyerScreen() {
                     >
                       <Text style={s.checkBox}>{m.role === x ? '☑' : '☐'}</Text>
                       <Text style={{ color: C.text }}>{ROLE_LABEL[x]}</Text>
-                    </Pressable>
+                    </Focusable>
                   ))}
-                  <Text onPress={() => remove(m)} style={{ color: C.red }} accessibilityRole="button">Retirer</Text>
+                  <Focusable style={s.removeBtn} focusStyle={s.smallFocus} onPress={() => remove(m)} accessibilityRole="button" accessibilityLabel={`Retirer ${m.display_name}`}>
+                    <Text style={{ color: C.red }}>Retirer</Text>
+                  </Focusable>
                 </>
               ) : (
                 <Text style={{ flex: 1, color: C.text }}>
@@ -160,7 +167,14 @@ const ROLE_LABEL: Record<Role, string> = { resident: 'Habitant', guest: 'Invité
 
 const s = StyleSheet.create({
   badge: { marginRight: 10 },
-  roleCheck: { flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: 14 },
+  // Small targets: transparent border always there, so the focus ring doesn't shift the row
+  roleCheck: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: 8,
+    paddingHorizontal: 6, paddingVertical: 4, borderRadius: 10, borderWidth: 2, borderColor: 'transparent',
+  },
+  removeBtn: { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 10, borderWidth: 2, borderColor: 'transparent' },
+  smallFocus: { ...FOCUS_RING, borderWidth: 2, transform: [{ scale: 1.08 }] },
+  codeBoxFocus: { ...FOCUS_RING, borderWidth: 3, padding: 12, transform: [{ scale: 1.02 }] },
   checkBox: { fontSize: 20, color: C.pink },
   codeHint: { color: C.muted, fontSize: 13, lineHeight: 19, marginTop: 6 },
   codeBox: {

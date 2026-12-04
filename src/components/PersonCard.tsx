@@ -4,6 +4,7 @@ import { colorFor, initialOf } from '../lib/avatar';
 import * as db from '../lib/db';
 import type { Member, Provision, TapStat } from '../lib/db';
 import { C } from '../lib/theme';
+import { Focusable } from './Focusable';
 import { MemberBadge } from './MemberBadge';
 
 type Props = {
@@ -61,8 +62,8 @@ export function PersonCard({ target, members, onClose }: Props) {
 
   return (
     <Modal visible={!!target} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={s.overlay} onPress={onClose} accessibilityLabel="Fermer">
-        <Pressable style={s.card} onPress={() => {}}>
+      <Pressable style={s.overlay} onPress={onClose} accessibilityLabel="Fermer" focusable={false}>
+        <Pressable style={s.card} onPress={() => {}} focusable={false}>
           {target && (
             <>
               {target.name ? (
@@ -126,9 +127,9 @@ export function PersonCard({ target, members, onClose }: Props) {
                 </Text>
               )}
 
-              <Pressable style={s.close} onPress={onClose} accessibilityRole="button">
+              <Focusable style={s.close} onPress={onClose} accessibilityRole="button" hasTVPreferredFocus>
                 <Text style={{ fontWeight: '700', color: C.text }}>Fermer</Text>
-              </Pressable>
+              </Focusable>
             </>
           )}
         </Pressable>

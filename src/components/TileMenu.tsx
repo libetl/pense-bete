@@ -2,6 +2,8 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Provision } from '../lib/db';
 import { C, TILE, statusAge } from '../lib/theme';
+import { FOCUS_RING } from '../lib/tv';
+import { Focusable } from './Focusable';
 
 type Props = {
   item: Provision | null;
@@ -23,9 +25,9 @@ export function TileMenu({ item, onClose, onEdit, onReset, onDelete, onStats }: 
 
   return (
     <Modal visible={!!item} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={s.overlay} onPress={onClose} accessibilityLabel="Fermer le menu">
-        {/* Inner Pressable swallows taps so they don't close the sheet */}
-        <Pressable style={[s.sheet, { paddingBottom: 16 + insets.bottom }]} onPress={() => {}}>
+      <Pressable style={s.overlay} onPress={onClose} accessibilityLabel="Fermer le menu" focusable={false}>
+        {/* Inner Pressable swallows taps so they don't close the sheet; neither is a D-pad focus target */}
+        <Pressable style={[s.sheet, { paddingBottom: 16 + insets.bottom }]} onPress={() => {}} focusable={false}>
           {item && (
             <>
               <View style={s.head}>
@@ -37,7 +39,7 @@ export function TileMenu({ item, onClose, onEdit, onReset, onDelete, onStats }: 
                 </View>
               </View>
               {/* Same statistics as the tappers' badges, but reachable without aiming at a tiny badge (big fingers, TV remote) */}
-              <Row icon="📊" label="Statistiques de la tuile" hint="Qui a appuyé, combien de fois et quand" onPress={act(onStats)} />
+              <Row icon="📊" label="Statistiques de la tuile" hint="Qui a appuyé, combien de fois et quand" onPress={act(onStats)} preferredFocus />
               <Row icon="✏️" label="Éditer la tuile" onPress={act(onEdit)} />
               <Row
                 icon="↺"
@@ -56,13 +58,20 @@ export function TileMenu({ item, onClose, onEdit, onReset, onDelete, onStats }: 
   );
 }
 
-type RowProps = { icon: string; label: string; hint?: string; danger?: boolean; disabled?: boolean; onPress: () => void };
+type RowProps = {
+  icon: string; label: string; hint?: string; danger?: boolean; disabled?: boolean; onPress: () => void;
+  /** TV: the remote focus starts on this row when the menu opens. */
+  preferredFocus?: boolean;
+};
 
-function Row({ icon, label, hint, danger, disabled, onPress }: RowProps) {
+function Row({ icon, label, hint, danger, disabled, onPress, preferredFocus }: RowProps) {
   return (
-    <Pressable
+    <Focusable
       onPress={onPress}
       disabled={disabled}
+      focusable={!disabled}
+      hasTVPreferredFocus={preferredFocus}
+      focusStyle={s.rowFocus}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       style={({ pressed }) => [s.row, pressed && { backgroundColor: '#F1F5F9' }, disabled && { opacity: 0.4 }]}
@@ -72,7 +81,7 @@ function Row({ icon, label, hint, danger, disabled, onPress }: RowProps) {
         <Text style={[s.label, danger && { color: C.red }]}>{label}</Text>
         {!!hint && <Text style={s.hint}>{hint}</Text>}
       </View>
-    </Pressable>
+    </Focusable>
   );
 }
 
@@ -84,7 +93,12 @@ const s = StyleSheet.create({
   },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderBottomWidth: 1, borderColor: C.border },
   name: { fontSize: 18, fontWeight: '800', color: C.text },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingHorizontal: 20 },
+  row: {
+    flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingHorizontal: 20,
+    marginHorizontal: 8, borderRadius: 14, borderWidth: 3, borderColor: 'transparent',
+  },
+  // Row highlight instead of a scaled ring: the rows are full width
+  rowFocus: { ...FOCUS_RING, backgroundColor: '#DBEAFE', borderWidth: 3, transform: [] },
   icon: { fontSize: 20, width: 28, textAlign: 'center' },
   label: { fontSize: 16, fontWeight: '600', color: C.text },
   hint: { fontSize: 12, color: C.muted, marginTop: 2 },
