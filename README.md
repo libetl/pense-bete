@@ -76,6 +76,12 @@ src/
 npm run deploy   # = expo export (with the APK link) + netlify deploy --prod --no-build --dir dist --functions netlify/functions
 ```
 
+## Icons
+
+App icon, Android adaptive icon, favicon and Google TV banner are generated from `assets/source/toilet-paper.svg`
+by `python3 scripts/make_icons.py` (needs Inkscape and Pillow). The toilet paper roll is the
+[Noto Emoji](https://github.com/googlefonts/noto-emoji) U+1F9FB image, © Google, Apache License 2.0.
+
 ## Android (phone + Google TV)
 
 - `npm run apk` builds a signed release APK (`public/pense-bete.apk`) pointing at the deployed API. Publish it as the `pense-bete.apk` asset of a GitHub release: the web app links to `releases/latest/download/pense-bete.apk` (sign-in screen, and a 📦 header button in Android / Google TV browsers). `npm run deploy` sets that link and leaves the APK out of the Netlify upload.
