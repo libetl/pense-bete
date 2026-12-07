@@ -25,6 +25,12 @@
   to = "/index.html"
   status = 200
 
+# The service worker must never be served stale, or updates to it would be delayed
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
 [[headers]]
   for = "/*"
   [headers.values]

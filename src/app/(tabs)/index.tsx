@@ -28,7 +28,7 @@ const buzz = (count: number) => {
 };
 
 export default function TilesScreen() {
-  const { me, members, items, reload, showToast } = useStore();
+  const { me, members, items, reload, patchItem, showToast } = useStore();
   const confirm = useConfirm();
   const format = useGridFormat();
   const wide = format.name === 'wide';
@@ -76,12 +76,16 @@ export default function TilesScreen() {
     }
     buzz(count);
     const escalated = count === 1 && db.isStalePin(item);
-    const st = await db.applyTap(item, count);
-    await reload();
+    // Same rule as the server (shared/model.ts): show the outcome at once, then let the server confirm it
+    const local = db.computeTap(item, count, me!.display_name, db.dayStr());
+    patchItem(item.id, local);
     const [title, sub] = escalated
       ? [`📌➜🚨 PENSE-BÊTE IGNORÉ : ${item.name}`, 'Épinglé depuis la veille et toujours pas acheté : passage en urgence !']
-      : toastFor(st, item.name);
+      : toastFor(local.status, item.name);
     showToast(title, sub);
+    // A refused tap already shows the API error toast; the reload then puts the tile back as the server has it
+    await db.applyTap(item, count).catch(() => {});
+    await reload().catch(() => {});
   };
 
   const resetTile = async (item: Provision) => {

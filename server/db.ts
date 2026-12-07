@@ -153,6 +153,19 @@ CREATE TABLE IF NOT EXISTS tap_log (
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tap_log_provision ON tap_log (provision_id);
+-- Web Push: one row per subscribed device, attached to the membership selected on that device
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS push_subscriptions_member ON push_subscriptions (member_id);
+-- Native apps register an Expo push token (kind 'expo', no Web Push keys)
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'web';
+ALTER TABLE push_subscriptions ALTER COLUMN p256dh DROP NOT NULL;
+ALTER TABLE push_subscriptions ALTER COLUMN auth DROP NOT NULL;
 CREATE TABLE IF NOT EXISTS invite_failures (
   ip TEXT PRIMARY KEY,
   failures INT NOT NULL,

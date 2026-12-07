@@ -18,15 +18,42 @@ private func startURL() -> URL {
     return defaultURL
 }
 
+/// WKWebView has no Badging API: this script provides `navigator.setAppBadge` / `clearAppBadge`,
+/// forwarded to the native side, so the web app's badge shows on the Dock icon.
+private let badgeBridgeScript = """
+(function () {
+  function post(n) {
+    try { window.webkit.messageHandlers.badge.postMessage(Math.max(0, Math.floor(Number(n) || 0))); } catch (e) {}
+    return Promise.resolve();
+  }
+  navigator.setAppBadge = function (n) { return post(n === undefined ? 1 : n); };
+  navigator.clearAppBadge = function () { return post(0); };
+})();
+"""
+
+/// Receives badge counts from the page and shows them on the Dock icon (hidden at 0).
+final class BadgeHandler: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        let count = (message.body as? NSNumber)?.intValue ?? 0
+        DispatchQueue.main.async {
+            NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        }
+    }
+}
+
 /// Shared controller so menu commands can drive the web view.
 final class WebController: ObservableObject {
     let webView: WKWebView
     let homeURL: URL
+    private let badgeHandler = BadgeHandler()
 
     init(homeURL: URL) {
         self.homeURL = homeURL
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default() // persist data between launches
+        config.userContentController.addUserScript(
+            WKUserScript(source: badgeBridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.add(badgeHandler, name: "badge")
         webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
         webView.load(URLRequest(url: homeURL))

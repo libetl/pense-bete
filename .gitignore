@@ -58,3 +58,6 @@ macos/build/
 # Local tooling (AI assistant, code map): machine-specific, not part of the project
 .claude/
 .codemap/
+
+# Firebase config of the Android app (FCM for push notifications), downloaded from the Firebase console
+google-services.json

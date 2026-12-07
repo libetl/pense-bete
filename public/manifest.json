@@ -1,0 +1,16 @@
+{
+  "name": "Pense-Bête",
+  "short_name": "Pense-Bête",
+  "description": "Les provisions du foyer : ce qui manque, ce qui presse.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F8FAFC",
+  "theme_color": "#DB2777",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

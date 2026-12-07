@@ -74,7 +74,7 @@ export function onApiError(fn: ApiErrorListener) {
 }
 
 async function api<T = { ok: true }>(method: string, path: string, body?: unknown): Promise<T> {
-  // Background refreshes (GET /state every 20 s) stay silent: only the user's own actions report errors
+  // Background refreshes (GET /state after a change elsewhere) stay silent: only the user's own actions report errors
   const notify = (err: ApiError) => { if (!(method === 'GET' && path === '/state')) errorListeners.forEach(l => l(err)); };
   const headers: Record<string, string> = {};
   if (method !== 'GET') headers['content-type'] = 'application/json';
@@ -122,6 +122,24 @@ async function api<T = { ok: true }>(method: string, path: string, body?: unknow
    signed in (90 days); a guest's session ends with the browser session or the app process. */
 
 export const loadAll = () => api<AppState>('GET', '/state');
+
+/* ---------- Web Push ---------- */
+
+export const pushKey = async () => (await api<{ key: string | null }>('GET', '/push/key')).key;
+export const savePushSubscription = (subscription: unknown) => api('POST', '/push/subscribe', { subscription });
+export const deletePushSubscription = (endpoint: string) => api('DELETE', '/push/subscribe', { endpoint });
+
+/**
+ * Change marker of a household, answered by the CDN cache (no function, no database): a different value
+ * than last time means another member changed something. Sends no session and reports no error toast.
+ */
+export async function householdVersion(householdId: string): Promise<number> {
+  // No `cache` option and no query string: "no-store"/"reload" add no-cache request headers and a query
+  // changes the CDN cache key, either of which could make every poll invoke the function.
+  const res = await fetch(`${API_BASE}/version/${householdId}`, { credentials: 'omit' });
+  if (!res.ok) throw new ApiError(res.status, `Erreur ${res.status}`);
+  return ((await res.json()) as { v: number }).v;
+}
 
 /** Signs in, or creates an account: in a new household, or as a guest of the one matching `invite`. */
 export async function signIn(name: string, password: string, invite?: string) {

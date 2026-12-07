@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn } from '../../components/Btn';
@@ -7,6 +7,7 @@ import { Focusable } from '../../components/Focusable';
 import { MemberBadge } from '../../components/MemberBadge';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import * as db from '../../lib/db';
+import * as push from '../../lib/push';
 import type { Member, Role } from '../../lib/db';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { useStore } from '../../lib/store';
@@ -41,6 +42,8 @@ export default function FoyerScreen() {
   };
 
   const signOut = async () => {
+    // This device must stop receiving the household's notifications (needs the session, so before signing out)
+    await push.disablePush().catch(() => {});
     await db.signOut();
     await reload();
   };
@@ -147,6 +150,8 @@ export default function FoyerScreen() {
             </Pressable>
           ))}
 
+          {!IS_TV && <NotificationsSection />}
+
           {resident && (
             <>
               <Text style={[ui.h2, { marginTop: 32 }]}>Zone sensible</Text>
@@ -160,6 +165,43 @@ export default function FoyerScreen() {
         </ScrollView>
       </View>
     </SafeAreaView>
+  );
+}
+
+const PUSH_HINT: Record<push.PushState, string> = {
+  on: 'Cet appareil est prévenu des urgences, des courses faites et des nouveaux messages.',
+  off: 'Soyez prévenu des urgences, des courses faites et des nouveaux messages, même app fermée.',
+  denied: 'Notifications bloquées : autorisez-les pour ce site dans les réglages du navigateur.',
+  'install-first': 'Sur iPhone : touchez Partager ▸ « Sur l’écran d’accueil », puis ouvrez Pense-Bête depuis l’icône.',
+  unsupported: 'Ce navigateur ne gère pas les notifications web.',
+};
+
+/** Push notifications opt-in of this device (Web Push on the web, Expo push on Android). */
+function NotificationsSection() {
+  const { showToast } = useStore();
+  const [state, setState] = useState<push.PushState | null>(null);
+  useEffect(() => { push.pushState().then(setState, () => setState('unsupported')); }, []);
+  if (!state) return null;
+
+  const toggle = async () => {
+    try {
+      const next = state === 'on' ? await push.disablePush() : await push.enablePush();
+      setState(next);
+      if (next === 'on') showToast('🔔 Notifications activées', 'Vous serez prévenu même quand l’app est fermée.');
+      if (next === 'denied') showToast('🔕 Notifications refusées', PUSH_HINT.denied);
+    } catch (e) {
+      showToast('⚠️ Oups', e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <>
+      <Text style={[ui.h2, { marginTop: 32 }]}>Notifications</Text>
+      <Text style={[s.codeHint, { marginBottom: 10 }]}>{PUSH_HINT[state]}</Text>
+      {(state === 'on' || state === 'off') && (
+        <Btn label={state === 'on' ? '🔕 Désactiver sur cet appareil' : '🔔 Activer les notifications'} onPress={toggle} />
+      )}
+    </>
   );
 }
 

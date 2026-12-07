@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { purgeCache } from '@netlify/cache';
 import {
   CATEGORY_IDS, DOUBLE_DEADLINE_DAYS, MAX_HOUSEHOLD_NAME_LENGTH, MAX_MESSAGE_LENGTH, MAX_NAME_LENGTH,
   MAX_TILE_NAME_LENGTH, MIN_PASSWORD_LENGTH, PRESETS, SEED_PRESET_IDS, addDays, computeTap, dayInZone,
@@ -11,9 +12,10 @@ import {
   bearerToken, hashPassword, parseCookies, registerFailure, selectMembership, sessionMember, verifyPassword, type SessionMember,
 } from '../../server/auth';
 import { one, query, tx } from '../../server/db';
+import { deleteSubscription, notifyHousehold, saveSubscription, vapidPublicKey, type PushPayload } from '../../server/push';
 
 /** Minimal shape of the Netlify Functions v2 context we rely on. */
-type Context = { deploy?: { context?: string }; ip?: string };
+type Context = { deploy?: { context?: string }; ip?: string; waitUntil?: (p: Promise<unknown>) => void };
 
 /** Photos are stored as data URIs: cap them (the app compresses to ~50–150 KB). */
 const MAX_PHOTO_CHARS = 1_500_000;
@@ -141,6 +143,45 @@ async function escalateOverdue(hid: string, today: string, now: number) {
   return overdue.map(p => p.name);
 }
 
+/* ---------- change notification through the CDN cache ---------- */
+
+const versionTag = (hid: string) => `hh-${hid}`;
+
+/**
+ * Household "version", served from Netlify's durable CDN cache: polling clients are answered by the CDN
+ * without invoking this function or touching the database. A write purges the household's tag, so the next
+ * poll reaches the function once and caches a new value. The value carries no data: any change of it means
+ * "something changed, reload /state". It needs no session, which would wake the database.
+ */
+function versionResponse(hid: string) {
+  console.log(`[version] cache miss for ${versionTag(hid)}`);
+  return json({ v: Date.now() }, 200, {
+    'cache-control': 'no-cache',
+    'netlify-cdn-cache-control': 'public, durable, s-maxage=31536000',
+    'netlify-cache-tag': versionTag(hid),
+  });
+}
+
+/**
+ * Tells polling clients that the household changed. The purge (~400 ms) runs after the response is sent,
+ * so the write is not slowed down, and it never fails the write that triggered it.
+ */
+function bumpVersion(ctx: Context, hid: string) {
+  const purge = purgeCache({ tags: [versionTag(hid)] })
+    .then(() => console.log(`[version] purged ${versionTag(hid)}`))
+    .catch((e: unknown) => console.error('[version] purge failed', e));
+  if (ctx.waitUntil) ctx.waitUntil(purge);
+}
+
+/** Sends a Web Push to the household's other members after the response, without ever failing the write. */
+function notify(ctx: Context, hid: string, exceptMemberId: string, payload: PushPayload) {
+  const send = notifyHousehold(hid, exceptMemberId, payload).catch((e: unknown) => console.error('[push] notify failed', e));
+  if (ctx.waitUntil) ctx.waitUntil(send);
+}
+
+const listOf = (names: string[], max = 5) =>
+  names.length > max ? `${names.slice(0, max).join(', ')} et ${names.length - max} autre(s)` : names.join(', ');
+
 const RESTOCK = "status='ok', consecutive_days=0, last_tap_date=NULL, status_since=NULL, tapped_by=NULL, double_tap_date=NULL";
 
 /* ---------- route handlers ---------- */
@@ -195,7 +236,7 @@ async function checkInvite(invite: string, ip: string): Promise<InviteCheck> {
   return { error: 'Code d’invitation inconnu. Vérifiez-le auprès d’un habitant du foyer.' };
 }
 
-async function signIn(body: Record<string, unknown>, ip: string): Promise<SignInOutcome> {
+async function signIn(body: Record<string, unknown>, ip: string, changed: Set<string>): Promise<SignInOutcome> {
   const name = str(body.name, 'Prénom', MAX_NAME_LENGTH);
   // Optional: joining an existing household instead of (or on top of) the account's own ones
   const invite = optStr(body.invite, 'Code d’invitation', MAX_INVITE_CODE_LENGTH);
@@ -220,6 +261,7 @@ async function signIn(body: Record<string, unknown>, ip: string): Promise<SignIn
         [check.house.id, a.id, name, Date.now()]);
       return { accountId: a.id, memberId: m.id };
     });
+    changed.add(check.house.id);
     return {
       result: { ok: true, kind: 'joined', householdName: check.house.name },
       grant: { ...ids, persistent: false, householdName: check.house.name },
@@ -259,7 +301,10 @@ async function signIn(body: Record<string, unknown>, ip: string): Promise<SignIn
     const check = await checkInvite(invite, ip);
     if ('error' in check) return { result: { ok: false, error: check.error } };
     const joined = await joinAsGuest(acc.id, acc.display_name, check.house.id);
-    if (!joined.already) kind = 'joined';
+    if (!joined.already) {
+      kind = 'joined';
+      changed.add(check.house.id);
+    }
     membership = { memberId: joined.memberId, householdName: check.house.name };
   } else {
     // Back to the household selected last
@@ -302,9 +347,10 @@ async function signInResponse({ result, grant }: SignInOutcome, tokenMode: boole
 
 
 
-async function state(me: SessionMember, clock: Clock): Promise<AppState> {
+async function state(me: SessionMember, clock: Clock, changed: Set<string>): Promise<AppState> {
   const h = await householdOf(me);
   const escalated = await escalateOverdue(h.id, clock.today(h.timezone), clock.now);
+  if (escalated.length) changed.add(h.id);
   const [members, provisions, messages, fresh, households] = await Promise.all([
     query<Member>('SELECT id, household_id, display_name, role, last_read_at FROM members WHERE household_id=$1 ORDER BY display_name', [h.id]),
     query<Provision>('SELECT * FROM provisions WHERE household_id=$1 ORDER BY name', [h.id]),
@@ -334,7 +380,8 @@ function provisionInput(body: Record<string, unknown>) {
 
 /* ---------- router ---------- */
 
-export default async (req: Request, ctx: Context) => {
+/** Routes the request; households whose data it changed are added to `changed`. */
+async function route(req: Request, ctx: Context, changed: Set<string>): Promise<Response> {
   try {
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/(\.netlify\/functions\/api|api)/, '') || '/';
@@ -353,9 +400,13 @@ export default async (req: Request, ctx: Context) => {
     const clock = clockFor(dayOffset(req, ctx));
 
     // Public routes
+    const version = method === 'GET' ? path.match(/^\/version\/([0-9a-f-]{36})$/) : null;
+    if (version) return versionResponse(version[1]);
+    // Public VAPID key for the browser's push subscription (no session, no database)
+    if (method === 'GET' && path === '/push/key') return json({ key: vapidPublicKey() });
     if (method === 'POST' && path === '/auth/signin') {
       const ip = ctx.ip ?? req.headers.get('x-nf-client-connection-ip') ?? 'unknown';
-      return signInResponse(await signIn(body, ip), req.headers.get('x-auth-mode') === 'token');
+      return signInResponse(await signIn(body, ip, changed), req.headers.get('x-auth-mode') === 'token');
     }
     if (method === 'POST' && path === '/auth/signout') {
       if (sessionToken) await deleteSession(sessionToken);
@@ -375,10 +426,12 @@ export default async (req: Request, ctx: Context) => {
       throw new HttpError(401, 'Session expirée, reconnectez-vous.');
     }
     const hid = me.household_id;
+    // Every authenticated write changes the current household, except selecting another one on this device
+    if (method !== 'GET' && path !== '/session/household' && !path.startsWith('/push/')) changed.add(hid);
     let m: RegExpMatchArray | null;
 
     if (isState) {
-      const res = json(await state(me, clock));
+      const res = json(await state(me, clock, changed));
       // Sliding "forever" session: browsers get a fresh 400-day cookie (native apps keep their stored token)
       if (me.renewed && !bearerToken(req.headers.get('authorization'))) {
         res.headers.append('set-cookie', cookie(SESSION_COOKIE, sessionToken, { maxAge: RESIDENT_SESSION_DAYS * 86400 }));
@@ -401,8 +454,19 @@ export default async (req: Request, ctx: Context) => {
       const check = await checkInvite(str(body.invite, 'Code d’invitation', MAX_INVITE_CODE_LENGTH), ip);
       if ('error' in check) return json({ ok: false, error: check.error } satisfies JoinResult);
       const joined = await joinAsGuest(me.account_id, me.display_name, check.house.id);
+      if (!joined.already) changed.add(check.house.id);
       await selectMembership(sessionToken, joined.memberId);
       return json({ ok: true, householdName: check.house.name, already: joined.already } satisfies JoinResult);
+    }
+
+    // Web Push subscriptions of this device
+    if (method === 'POST' && path === '/push/subscribe') {
+      if (!(await saveSubscription(me.id, body.subscription))) throw new HttpError(400, 'Abonnement aux notifications invalide.');
+      return json({ ok: true });
+    }
+    if (method === 'DELETE' && path === '/push/subscribe') {
+      await deleteSubscription(me.id, body.endpoint);
+      return json({ ok: true });
     }
 
     // Household
@@ -457,13 +521,17 @@ export default async (req: Request, ctx: Context) => {
     }
     if (method === 'POST' && path === '/provisions/reset-urgent') {
       requireResident(me);
-      await query(`UPDATE provisions SET ${RESTOCK}, restocked_at=$1 WHERE household_id=$2 AND status='urgent'`, [clock.now, hid]);
+      const done = await query<{ name: string }>(
+        `UPDATE provisions SET ${RESTOCK}, restocked_at=$1 WHERE household_id=$2 AND status='urgent' RETURNING name`, [clock.now, hid]);
+      if (done.length) notify(ctx, hid, me.id, { title: '✅ Urgences réglées', body: `${me.display_name} a racheté : ${listOf(done.map(d => d.name))}`, tag: 'bought' });
       return json({ ok: true });
     }
     if (method === 'POST' && path === '/provisions/bought') {
       requireResident(me);
       const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === 'string').slice(0, 500) : [];
-      await query(`UPDATE provisions SET ${RESTOCK}, restocked_at=$1 WHERE household_id=$2 AND id = ANY($3::uuid[])`, [clock.now, hid, ids]);
+      const done = await query<{ name: string }>(
+        `UPDATE provisions SET ${RESTOCK}, restocked_at=$1 WHERE household_id=$2 AND id = ANY($3::uuid[]) RETURNING name`, [clock.now, hid, ids]);
+      if (done.length) notify(ctx, hid, me.id, { title: '🛒 Courses faites', body: `${me.display_name} a acheté : ${listOf(done.map(d => d.name))}`, tag: 'bought' });
       return json({ ok: true });
     }
     if ((m = path.match(/^\/provisions\/([0-9a-f-]{36})(\/[a-z]+)?$/))) {
@@ -497,6 +565,9 @@ export default async (req: Request, ctx: Context) => {
                double_tap_date=$6, updated_at=$7 WHERE id=$8`,
             [o.status, o.consecutive_days, o.last_tap_date, o.status_since, o.tapped_by, o.double_tap_date, Date.now(), id]);
         });
+        if (o.status === 'urgent' && p.status !== 'urgent') {
+          notify(ctx, hid, me.id, { title: `🚨 ${p.name} : urgent !`, body: `${me.display_name} signale qu’il n’y en a plus.`, tag: `urgent-${id}` });
+        }
         return json({ status: o.status });
       }
       if (method === 'POST' && action === '/reset') {
@@ -510,6 +581,9 @@ export default async (req: Request, ctx: Context) => {
       const content = str(body.content, 'Message', MAX_MESSAGE_LENGTH);
       await query('INSERT INTO messages (household_id, sender_name, sender_role, content, created_at) VALUES ($1,$2,$3,$4,$5)',
         [hid, me.display_name, me.role, content, clock.now]);
+      notify(ctx, hid, me.id, {
+        title: `💬 ${me.display_name}`, body: content.length > 140 ? `${content.slice(0, 139)}…` : content, tag: `msg-${hid}`,
+      });
       return json({ ok: true });
     }
     if (method === 'DELETE' && path === '/messages') {
@@ -524,4 +598,12 @@ export default async (req: Request, ctx: Context) => {
     console.error(e);
     return json({ error: 'Erreur serveur.' }, 500);
   }
+}
+
+export default async (req: Request, ctx: Context) => {
+  const changed = new Set<string>();
+  const res = await route(req, ctx, changed);
+  // Successful writes (and escalations done while reading) wake up the other members' polling clients
+  if (res.status < 400) for (const hid of changed) bumpVersion(ctx, hid);
+  return res;
 };
