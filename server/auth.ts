@@ -29,34 +29,69 @@ export async function verifyPassword(password: string, stored: string) {
 export const SESSION_COOKIE = 'pb_session';
 /** Readable by the app (not HttpOnly): only the household name of a guest's previous visit. */
 export const LAST_GUEST_COOKIE = 'pb_last_guest';
-const RESIDENT_SESSION_DAYS = 90;
-/** Guests get a browser-session cookie; the server copy still expires to bound its lifetime. */
+/**
+ * Resident somewhere: signed in "forever". Browsers cap cookies at 400 days, so the session slides:
+ * it is pushed back to 400 days (at most once a day) whenever the app loads its state.
+ */
+export const RESIDENT_SESSION_DAYS = 400;
+/** Guest everywhere: browser-session cookie; the server copy still expires to bound its lifetime. */
 const GUEST_SESSION_HOURS = 12;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-export async function createSession(memberId: string, persistent: boolean) {
+export async function createSession(accountId: string, memberId: string, persistent: boolean) {
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
   const ttl = persistent ? RESIDENT_SESSION_DAYS * 864e5 : GUEST_SESSION_HOURS * 3600e3;
-  await query('INSERT INTO sessions (token_hash, member_id, persistent, created_at, expires_at) VALUES ($1,$2,$3,$4,$5)',
-    [sha256(token), memberId, persistent, now, now + ttl]);
+  await query('INSERT INTO sessions (token_hash, account_id, member_id, persistent, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6)',
+    [sha256(token), accountId, memberId, persistent, now, now + ttl]);
   // Opportunistic cleanup of expired sessions
   await query('DELETE FROM sessions WHERE expires_at < $1', [now]);
   return { token, maxAge: persistent ? RESIDENT_SESSION_DAYS * 86400 : null };
 }
 
+/** The signed-in account, through its membership in the household currently selected on this device. */
 export type SessionMember = {
-  id: string; household_id: string; display_name: string; role: 'resident' | 'guest'; last_read_at: number;
+  id: string; account_id: string; household_id: string; display_name: string; role: 'resident' | 'guest'; last_read_at: number;
+  /** Persistent session pushed back by this request: the cookie must be re-issued. */
+  renewed: boolean;
 };
 
-export async function sessionMember(token: string | undefined): Promise<SessionMember | null> {
+type SessionRow = { account_id: string; member_id: string | null; persistent: boolean; expires_at: number };
+
+/** Most recently selected membership of an account, or null when it belongs to no household any more. */
+const latestMembership = (accountId: string) =>
+  one<{ id: string }>('SELECT id FROM members WHERE account_id=$1 ORDER BY selected_at DESC, id LIMIT 1', [accountId]);
+
+export async function sessionMember(token: string | undefined, { renew = false } = {}): Promise<SessionMember | null> {
   if (!token) return null;
-  return one<SessionMember>(
-    `SELECT m.id, m.household_id, m.display_name, m.role, m.last_read_at
-       FROM sessions s JOIN members m ON m.id = s.member_id
-      WHERE s.token_hash = $1 AND s.expires_at > $2`,
-    [sha256(token), Date.now()]);
+  const hash = sha256(token);
+  const now = Date.now();
+  const s = await one<SessionRow>(
+    'SELECT account_id, member_id, persistent, expires_at FROM sessions WHERE token_hash=$1 AND expires_at > $2', [hash, now]);
+  if (!s) return null;
+
+  // The selected household was deleted, or this member was removed from it: fall back to another one
+  let memberId = s.member_id;
+  if (!memberId) {
+    memberId = (await latestMembership(s.account_id))?.id ?? null;
+    if (!memberId) return null;
+    await query('UPDATE sessions SET member_id=$1 WHERE token_hash=$2', [memberId, hash]);
+  }
+
+  const ttl = RESIDENT_SESSION_DAYS * 864e5;
+  const renewed = renew && s.persistent && s.expires_at < now + ttl - 864e5;
+  if (renewed) await query('UPDATE sessions SET expires_at=$1 WHERE token_hash=$2', [now + ttl, hash]);
+
+  const m = await one<Omit<SessionMember, 'renewed'>>(
+    'SELECT id, account_id, household_id, display_name, role, last_read_at FROM members WHERE id=$1', [memberId]);
+  return m && { ...m, renewed };
+}
+
+/** Points the session to another membership of the same account (switching households leaves none). */
+export async function selectMembership(token: string, memberId: string) {
+  await query('UPDATE sessions SET member_id=$1 WHERE token_hash=$2', [memberId, sha256(token)]);
+  await query('UPDATE members SET selected_at=$1 WHERE id=$2', [Date.now(), memberId]);
 }
 
 export const deleteSession = (token: string) => query('DELETE FROM sessions WHERE token_hash=$1', [sha256(token)]);
@@ -93,13 +128,13 @@ export const clearCookie = (name: string, httpOnly = true) =>
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 5;
 
-export async function registerFailure(memberId: string) {
+export async function registerFailure(accountId: string) {
   await query(
-    `UPDATE members SET failed_attempts = failed_attempts + 1,
+    `UPDATE accounts SET failed_attempts = failed_attempts + 1,
        locked_until = CASE WHEN failed_attempts + 1 >= $2 THEN $3 ELSE locked_until END
      WHERE id = $1`,
-    [memberId, MAX_FAILED_ATTEMPTS, Date.now() + LOCK_MINUTES * 60e3]);
+    [accountId, MAX_FAILED_ATTEMPTS, Date.now() + LOCK_MINUTES * 60e3]);
 }
 
-export const clearFailures = (memberId: string) =>
-  query('UPDATE members SET failed_attempts = 0, locked_until = 0 WHERE id = $1', [memberId]);
+export const clearFailures = (accountId: string) =>
+  query('UPDATE accounts SET failed_attempts = 0, locked_until = 0 WHERE id = $1', [accountId]);

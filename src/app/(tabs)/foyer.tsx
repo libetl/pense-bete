@@ -102,8 +102,9 @@ export default function FoyerScreen() {
             <Text style={{ color: C.muted }}>📋 Copier</Text>
           </Focusable>
           <Text style={s.codeHint}>
-            À la connexion, la personne coche « J’ai une invitation » et saisit ce code : elle rejoint le foyer en invitée,
-            puis un habitant peut la faire passer habitante dans la liste des membres.
+            À la connexion, la personne coche « J’ai une invitation » et saisit ce code. Déjà connectée ailleurs, elle
+            touche le nom de son foyer en haut puis « ＋ Ajouter un code d’invitation ». Elle rejoint le foyer en invitée
+            sans quitter les siens, puis un habitant peut la faire passer habitante dans la liste des membres.
           </Text>
 
           <Text style={ui.h2}>Membres</Text>

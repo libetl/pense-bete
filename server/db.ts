@@ -51,8 +51,20 @@ export async function tx<T>(fn: (q: Q) => Promise<T>): Promise<T> {
 /**
  * Idempotent schema, applied once per warm instance. Every statement is safe to re-run; future
  * columns are added with ADD COLUMN IF NOT EXISTS rather than a migration tool.
+ *
+ * Multi-household model: an account (first name + password) has one membership (`members` row, with its
+ * own role) per household it belongs to. A session belongs to an account and points to the membership
+ * currently selected on that device.
  */
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS accounts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  display_name TEXT NOT NULL,
+  name_key TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  failed_attempts INT NOT NULL DEFAULT 0,
+  locked_until BIGINT NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS households (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
@@ -63,23 +75,50 @@ CREATE TABLE IF NOT EXISTS households (
 CREATE TABLE IF NOT EXISTS members (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   household_id UUID NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   display_name TEXT NOT NULL,
-  name_key TEXT UNIQUE NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('resident','guest')),
   last_read_at BIGINT NOT NULL DEFAULT 0,
-  password_hash TEXT NOT NULL,
-  failed_attempts INT NOT NULL DEFAULT 0,
-  locked_until BIGINT NOT NULL DEFAULT 0
+  selected_at BIGINT NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS members_household ON members (household_id);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
-  member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  member_id UUID REFERENCES members(id) ON DELETE SET NULL,
   persistent BOOLEAN NOT NULL,
   created_at BIGINT NOT NULL,
   expires_at BIGINT NOT NULL
 );
+-- One-off migration from one-household-per-person: each former member becomes an account with the same id,
+-- and existing sessions are kept. Runs only while the old credential columns are still on "members".
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'members' AND column_name = 'password_hash') THEN
+    INSERT INTO accounts (id, display_name, name_key, password_hash, failed_attempts, locked_until)
+      SELECT id, display_name, name_key, password_hash, failed_attempts, locked_until FROM members
+      ON CONFLICT DO NOTHING;
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS account_id UUID;
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS selected_at BIGINT NOT NULL DEFAULT 0;
+    UPDATE members SET account_id = id WHERE account_id IS NULL;
+    ALTER TABLE members ALTER COLUMN account_id SET NOT NULL;
+    ALTER TABLE members ADD CONSTRAINT members_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE;
+    ALTER TABLE members DROP COLUMN name_key, DROP COLUMN password_hash, DROP COLUMN failed_attempts, DROP COLUMN locked_until;
+
+    ALTER TABLE sessions ADD COLUMN IF NOT EXISTS account_id UUID;
+    UPDATE sessions s SET account_id = m.account_id FROM members m WHERE m.id = s.member_id AND s.account_id IS NULL;
+    DELETE FROM sessions WHERE account_id IS NULL;
+    ALTER TABLE sessions ALTER COLUMN account_id SET NOT NULL;
+    ALTER TABLE sessions ADD CONSTRAINT sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE;
+    ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_member_id_fkey;
+    ALTER TABLE sessions ALTER COLUMN member_id DROP NOT NULL;
+    ALTER TABLE sessions ADD CONSTRAINT sessions_member_id_fkey FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE SET NULL;
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS members_household ON members (household_id);
+CREATE UNIQUE INDEX IF NOT EXISTS members_account_household ON members (account_id, household_id);
 CREATE INDEX IF NOT EXISTS sessions_member ON sessions (member_id);
+CREATE INDEX IF NOT EXISTS sessions_account ON sessions (account_id);
 CREATE TABLE IF NOT EXISTS provisions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   household_id UUID NOT NULL REFERENCES households(id) ON DELETE CASCADE,

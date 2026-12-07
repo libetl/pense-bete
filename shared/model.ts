@@ -41,8 +41,13 @@ export type Message = { id: string; sender_name: string; sender_role: Role; cont
 export type Household = { id: string; name: string; invite_code: string };
 export type TapStat = { member_name: string; presses: number; last_at: number };
 
+/** A household the signed-in account belongs to, with its role there (for the household switcher). */
+export type HouseholdChoice = { id: string; name: string; role: Role };
+
 export type AppState = {
   household: Household | null;
+  /** Every household of the signed-in account, current one included, sorted by name. */
+  households: HouseholdChoice[];
   members: Member[];
   provisions: Provision[];
   messages: Message[];
@@ -59,6 +64,11 @@ export type SignInResult =
       /** Token mode only (`x-auth-mode: token`, native apps): session token and whether to keep it across launches. */
       token?: string; persistent?: boolean;
     }
+  | { ok: false; error: string };
+
+/** Answer to "+ ajouter un code d'invitation" from the household switcher. */
+export type JoinResult =
+  | { ok: true; householdName: string; /** Already a member: the household is only selected. */ already: boolean }
   | { ok: false; error: string };
 
 export const CATEGORIES = [

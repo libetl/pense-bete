@@ -1,16 +1,15 @@
-import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn } from '../components/Btn';
 import { EmojiSelect, EmojiSuggestion } from '../components/EmojiSelect';
 import * as db from '../lib/db';
-import { CATEGORIES, PRESETS } from '../lib/db';
+import { CATEGORIES } from '../lib/db';
 import { useConfirm } from '../components/ConfirmDialog';
 import { closeModal } from '../lib/nav';
 import { useStore } from '../lib/store';
-import { C, ui } from '../lib/theme';
+import { ui } from '../lib/theme';
 
 /** Add a provision, or edit/delete it when opened with `?id=`. */
 export default function ProvisionScreen() {
@@ -22,6 +21,7 @@ export default function ProvisionScreen() {
   const [name, setName] = useState(existing?.name ?? '');
   const [cat, setCat] = useState(existing?.category ?? 'epicerie');
   const [emoji, setEmoji] = useState<string | null>(existing?.icon_emoji ?? '🛒');
+  // A photo set earlier is kept until an emoji is picked; new photos can no longer be added.
   const [photo, setPhoto] = useState<string | null>(existing?.custom_image_uri ?? null);
   const [autoName, setAutoName] = useState<string | null>(null);
 
@@ -38,14 +38,6 @@ export default function ProvisionScreen() {
       setAutoName(suggestion.name);
     }
     if (suggestion.category) setCat(suggestion.category);
-  };
-
-  const pick = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.4, base64: true,
-    });
-    const asset = r.canceled ? undefined : r.assets[0];
-    if (asset?.base64) setPhoto(`data:${asset.mimeType ?? 'image/jpeg'};base64,${asset.base64}`);
   };
 
   const save = async () => {
@@ -71,56 +63,35 @@ export default function ProvisionScreen() {
 
   return (
     <SafeAreaView style={ui.root}>
-      <ScrollView contentContainerStyle={[ui.wrap, { padding: 16 }]}>
-        <Text style={ui.title}>{existing ? 'Modifier la provision' : 'Ajouter une provision'}</Text>
+      {/* Scrollable form above a fixed footer, so the buttons stay reachable on small screens */}
+      <View style={ui.wrap}>
+        <Text style={[ui.title, { padding: 16, paddingBottom: 0 }]}>
+          {existing ? 'Modifier la provision' : 'Ajouter une provision'}
+        </Text>
 
-        {!existing && (
-          <>
-            <Text style={ui.h2}>Images standard</Text>
-            <View style={ui.wrapRow}>
-              {PRESETS.map(p => (
-                <Pressable
-                  key={p.id}
-                  style={[s.preset, name === p.name && { borderColor: C.pink }]}
-                  onPress={() => { setName(p.name); setCat(p.category); setEmoji(p.emoji); setPhoto(null); }}
-                >
-                  <Text style={{ fontSize: 26 }}>{p.emoji}</Text>
-                  <Text style={{ fontSize: 11 }} numberOfLines={1}>{p.name}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <Text style={ui.h2}>Ou personnalisée</Text>
-          </>
-        )}
+        <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+          <Text style={ui.h2}>Icône</Text>
+          <EmojiSelect value={emoji} category={cat} onChange={pickEmoji} />
 
-        <TextInput style={ui.input} placeholder="Nom" value={name} onChangeText={setName} maxLength={40} />
-        <View style={ui.wrapRow}>
-          {CATEGORIES.slice(1).map(x => (
-            <Pressable key={x.id} onPress={() => setCat(x.id)} style={[ui.chip, cat === x.id && ui.chipOn]}>
-              <Text style={{ color: cat === x.id ? '#fff' : '#475569' }}>{x.emoji} {x.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <EmojiSelect value={emoji} category={cat} onChange={pickEmoji} />
+          <Text style={ui.h2}>Nom</Text>
+          <TextInput style={ui.input} placeholder="Nom" value={name} onChangeText={setName} maxLength={40} />
 
-        <View style={[ui.row, { marginTop: 12 }]}>
-          <Btn label={photo ? 'Changer ma photo' : '📷 Utiliser ma photo'} onPress={pick} />
-          {photo && <Btn label="Retirer la photo" onPress={() => setPhoto(null)} />}
-          {photo
-            ? <Image source={{ uri: photo }} style={{ width: 56, height: 56, borderRadius: 10 }} />
-            : <Text style={{ fontSize: 34 }}>{emoji ?? '📦'}</Text>}
-        </View>
+          <Text style={ui.h2}>Catégorie</Text>
+          <View style={ui.wrapRow}>
+            {CATEGORIES.slice(1).map(x => (
+              <Pressable key={x.id} onPress={() => setCat(x.id)} style={[ui.chip, cat === x.id && ui.chipOn]}>
+                <Text style={{ color: cat === x.id ? '#fff' : '#475569' }}>{x.emoji} {x.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </ScrollView>
 
-        <View style={[ui.row, { marginTop: 24 }]}>
+        <View style={[ui.row, { padding: 16, marginTop: 0 }]}>
           <Btn label="Annuler" onPress={closeModal} />
           <Btn primary label="Enregistrer" onPress={save} />
           {existing && <Btn danger label="🗑️ Supprimer" onPress={remove} />}
         </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
-
-const s = StyleSheet.create({
-  preset: { width: 78, alignItems: 'center', padding: 8, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: '#fff' },
-});

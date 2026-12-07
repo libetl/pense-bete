@@ -1,13 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import * as db from './db';
-import type { Household, Member, Message, Provision } from './db';
+import type { Household, HouseholdChoice, Member, Message, Provision } from './db';
 
 type Toast = { title: string; sub: string } | null;
 
 type Store = {
   ready: boolean;
   house: Household | null;
+  /** Every household of the signed-in account (household switcher). */
+  households: HouseholdChoice[];
   members: Member[];
   me: Member | null;
   items: Provision[];
@@ -95,6 +97,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<Store>(() => ({
     ready,
     house: data?.household ?? null,
+    households: data?.households ?? [],
     members: data?.members ?? [],
     me: data?.me ?? null,
     items: data?.provisions ?? [],

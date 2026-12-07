@@ -7,7 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import {
   daysBetween, isStalePinOn,
-  type AppState, type Provision, type ProvisionInput, type Role, type SignInResult, type Status, type TapStat,
+  type AppState, type JoinResult, type Provision, type ProvisionInput, type Role, type SignInResult, type Status, type TapStat,
 } from '../../shared/model';
 
 export * from '../../shared/model';
@@ -161,6 +161,11 @@ export async function lastGuestVisit(): Promise<GuestVisit | null> {
 }
 
 /* ---------- household & members ---------- */
+
+/** Shows another household of the account on this device; no household is left. */
+export const switchHousehold = (householdId: string) => api('POST', '/session/household', { id: householdId });
+/** Joins one more household with its invite code (as a guest) and selects it. */
+export const joinHousehold = (invite: string) => api<JoinResult>('POST', '/households/join', { invite: invite.trim() });
 
 export const renameHousehold = (_hid: string, name: string) => api('PUT', '/household', { name });
 export const resetHousehold = (_hid: string) => api('DELETE', '/household');

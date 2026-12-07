@@ -3,11 +3,12 @@ import {
   CATEGORY_IDS, DOUBLE_DEADLINE_DAYS, MAX_HOUSEHOLD_NAME_LENGTH, MAX_MESSAGE_LENGTH, MAX_NAME_LENGTH,
   MAX_TILE_NAME_LENGTH, MIN_PASSWORD_LENGTH, PRESETS, SEED_PRESET_IDS, addDays, computeTap, dayInZone,
   MAX_INVITE_CODE_LENGTH, daysBetween, invitePrefix, nameKey, normalizeInviteCode,
-  type AppState, type Household, type Member, type Message, type Provision, type SignInResult, type TapStat,
+  type AppState, type Household, type HouseholdChoice, type JoinResult, type Member, type Message, type Provision,
+  type SignInResult, type TapStat,
 } from '../../shared/model';
 import {
-  LAST_GUEST_COOKIE, SESSION_COOKIE, clearCookie, clearFailures, cookie, createSession, deleteSession,
-  bearerToken, hashPassword, parseCookies, registerFailure, sessionMember, verifyPassword, type SessionMember,
+  LAST_GUEST_COOKIE, RESIDENT_SESSION_DAYS, SESSION_COOKIE, clearCookie, clearFailures, cookie, createSession, deleteSession,
+  bearerToken, hashPassword, parseCookies, registerFailure, selectMembership, sessionMember, verifyPassword, type SessionMember,
 } from '../../server/auth';
 import { one, query, tx } from '../../server/db';
 
@@ -145,95 +146,155 @@ const RESTOCK = "status='ok', consecutive_days=0, last_tap_date=NULL, status_sin
 /* ---------- route handlers ---------- */
 
 /** Who gets a session after a successful sign-in; the router decides how to hand it over (cookie or token). */
-type Grant = { memberId: string; resident: boolean; householdName: string };
+type Grant = { accountId: string; memberId: string; persistent: boolean; householdName: string };
 type SignInOutcome = { result: SignInResult; grant?: Grant };
+
+type Q = <R extends Record<string, unknown>>(text: string, params?: unknown[]) => Promise<R[]>;
+
+/** New household whose first resident is the given account, seeded with the default tiles. Returns the membership id. */
+async function createHousehold(q: Q, accountId: string, displayName: string, timezone: string) {
+  const householdName = `Foyer de ${displayName}`;
+  const code = await newInviteCode(householdName);
+  const now = Date.now();
+  const [h] = await q<{ id: string }>('INSERT INTO households (name, invite_code, timezone, created_at) VALUES ($1,$2,$3,$4) RETURNING id',
+    [householdName, code, timezone, now]);
+  const [me] = await q<{ id: string }>(
+    "INSERT INTO members (household_id, account_id, display_name, role, selected_at) VALUES ($1,$2,$3,'resident',$4) RETURNING id",
+    [h.id, accountId, displayName, now]);
+  for (const p of PRESETS.filter(x => SEED_PRESET_IDS.includes(x.id))) {
+    await q('INSERT INTO provisions (household_id, name, category, icon_emoji, updated_at) VALUES ($1,$2,$3,$4,$5)',
+      [h.id, p.name, p.category, p.emoji, now]);
+  }
+  return { memberId: me.id, householdName };
+}
+
+/** Makes the account a guest of the household (a resident can move them in later); keeps an existing membership as is. */
+async function joinAsGuest(accountId: string, displayName: string, householdId: string) {
+  const inserted = await query<{ id: string }>(
+    `INSERT INTO members (household_id, account_id, display_name, role, selected_at) VALUES ($1,$2,$3,'guest',$4)
+     ON CONFLICT (account_id, household_id) DO NOTHING RETURNING id`,
+    [householdId, accountId, displayName, Date.now()]);
+  if (inserted.length) return { memberId: inserted[0].id, already: false };
+  const m = await one<{ id: string }>('SELECT id FROM members WHERE account_id=$1 AND household_id=$2', [accountId, householdId]);
+  return { memberId: m!.id, already: true };
+}
+
+/** Resident of at least one household: signed in "forever"; guest everywhere: until the browser closes. */
+async function isResidentSomewhere(accountId: string) {
+  return !!(await one("SELECT 1 FROM members WHERE account_id=$1 AND role='resident' LIMIT 1", [accountId]));
+}
+
+type InviteCheck = { house: { id: string; name: string } } | { error: string };
+
+/** Invite code typed by a person, with the per-IP brute-force protection. */
+async function checkInvite(invite: string, ip: string): Promise<InviteCheck> {
+  if (await inviteBlocked(ip)) return { error: 'Trop de codes d’invitation erronés. Réessayez dans une heure.' };
+  const house = await householdByInvite(invite);
+  if (house) return { house };
+  await registerInviteFailure(ip);
+  return { error: 'Code d’invitation inconnu. Vérifiez-le auprès d’un habitant du foyer.' };
+}
 
 async function signIn(body: Record<string, unknown>, ip: string): Promise<SignInOutcome> {
   const name = str(body.name, 'Prénom', MAX_NAME_LENGTH);
-  // Optional: joining an existing household instead of creating one
+  // Optional: joining an existing household instead of (or on top of) the account's own ones
   const invite = optStr(body.invite, 'Code d’invitation', MAX_INVITE_CODE_LENGTH);
   const password = typeof body.password === 'string' ? body.password : '';
   if (password.length < MIN_PASSWORD_LENGTH || password.length > 200) {
     return { result: { ok: false, error: `Le mot de passe doit faire au moins ${MIN_PASSWORD_LENGTH} caractères.` } };
   }
   const key = nameKey(name);
-  const m = await one<{ id: string; household_id: string; role: 'resident' | 'guest'; password_hash: string; locked_until: number }>(
-    'SELECT id, household_id, role, password_hash, locked_until FROM members WHERE name_key=$1', [key]);
+  const timezone = validTimeZone(body.timezone);
+  const acc = await one<{ id: string; display_name: string; password_hash: string; locked_until: number }>(
+    'SELECT id, display_name, password_hash, locked_until FROM accounts WHERE name_key=$1', [key]);
 
-  if (!m && invite) {
-    // Unknown first name + invite code: join that household as a guest (a resident can move them in later)
-    if (await inviteBlocked(ip)) {
-      return { result: { ok: false, error: 'Trop de codes d’invitation erronés. Réessayez dans une heure.' } };
-    }
-    const house = await householdByInvite(invite);
-    if (!house) {
-      await registerInviteFailure(ip);
-      return { result: { ok: false, error: 'Code d’invitation inconnu. Vérifiez-le auprès d’un habitant du foyer.' } };
-    }
-    const [me] = await query<{ id: string }>(
-      "INSERT INTO members (household_id, display_name, name_key, role, password_hash) VALUES ($1,$2,$3,'guest',$4) RETURNING id",
-      [house.id, name, key, await hashPassword(password)]);
-    return { result: { ok: true, kind: 'joined', householdName: house.name }, grant: { memberId: me.id, resident: false, householdName: house.name } };
-  }
-
-  if (!m) {
-    // Unknown first name: create the account and a household whose first resident it is
-    const householdName = `Foyer de ${name}`;
-    const timezone = validTimeZone(body.timezone);
+  if (!acc && invite) {
+    // Unknown first name + invite code: new account, guest of that household
+    const check = await checkInvite(invite, ip);
+    if ('error' in check) return { result: { ok: false, error: check.error } };
     const hash = await hashPassword(password);
-    const code = await newInviteCode(householdName);
-    const now = Date.now();
-    const memberId = await tx(async q => {
-      const [h] = await q<{ id: string }>('INSERT INTO households (name, invite_code, timezone, created_at) VALUES ($1,$2,$3,$4) RETURNING id',
-        [householdName, code, timezone, now]);
-      const [me] = await q<{ id: string }>(
-        "INSERT INTO members (household_id, display_name, name_key, role, password_hash) VALUES ($1,$2,$3,'resident',$4) RETURNING id",
-        [h.id, name, key, hash]);
-      for (const p of PRESETS.filter(x => SEED_PRESET_IDS.includes(x.id))) {
-        await q('INSERT INTO provisions (household_id, name, category, icon_emoji, updated_at) VALUES ($1,$2,$3,$4,$5)',
-          [h.id, p.name, p.category, p.emoji, now]);
-      }
-      return me.id;
+    const ids = await tx(async q => {
+      const [a] = await q<{ id: string }>('INSERT INTO accounts (display_name, name_key, password_hash) VALUES ($1,$2,$3) RETURNING id', [name, key, hash]);
+      const [m] = await q<{ id: string }>(
+        "INSERT INTO members (household_id, account_id, display_name, role, selected_at) VALUES ($1,$2,$3,'guest',$4) RETURNING id",
+        [check.house.id, a.id, name, Date.now()]);
+      return { accountId: a.id, memberId: m.id };
     });
-    return { result: { ok: true, kind: 'created', householdName }, grant: { memberId, resident: true, householdName } };
+    return {
+      result: { ok: true, kind: 'joined', householdName: check.house.name },
+      grant: { ...ids, persistent: false, householdName: check.house.name },
+    };
   }
 
-  if (m.locked_until > Date.now()) {
+  if (!acc) {
+    // Unknown first name: create the account and a household whose first resident it is
+    const hash = await hashPassword(password);
+    const created = await tx(async q => {
+      const [a] = await q<{ id: string }>('INSERT INTO accounts (display_name, name_key, password_hash) VALUES ($1,$2,$3) RETURNING id', [name, key, hash]);
+      return { accountId: a.id, ...(await createHousehold(q, a.id, name, timezone)) };
+    });
+    return {
+      result: { ok: true, kind: 'created', householdName: created.householdName },
+      grant: { accountId: created.accountId, memberId: created.memberId, persistent: true, householdName: created.householdName },
+    };
+  }
+
+  if (acc.locked_until > Date.now()) {
     return { result: { ok: false, error: 'Trop d’essais ratés. Réessayez dans quelques minutes.' } };
   }
-  if (!(await verifyPassword(password, m.password_hash))) {
-    await registerFailure(m.id);
+  if (!(await verifyPassword(password, acc.password_hash))) {
+    await registerFailure(acc.id);
     // First names are unique across all households: a newcomer may simply have picked a taken one
     const error = invite
       ? `Le prénom « ${name} » est déjà utilisé (ou mot de passe incorrect). Essayez une variante, ex. « ${name} B. ».`
       : 'Mot de passe incorrect.';
     return { result: { ok: false, error } };
   }
-  await clearFailures(m.id);
-  const house = await one<{ name: string; invite_code: string }>('SELECT name, invite_code FROM households WHERE id=$1', [m.household_id]);
-  if (invite && house && normalizeInviteCode(house.invite_code) !== normalizeInviteCode(invite)) {
-    return {
-      result: { ok: false, error: `Vous avez déjà un compte dans « ${house.name} ». Décochez « J’ai une invitation » pour vous y connecter.` },
-    };
+  await clearFailures(acc.id);
+
+  let kind: 'signed_in' | 'created' | 'joined' = 'signed_in';
+  let membership: { memberId: string; householdName: string } | null = null;
+  if (invite) {
+    // Existing account + invite code: one more household, the account's other ones are kept
+    const check = await checkInvite(invite, ip);
+    if ('error' in check) return { result: { ok: false, error: check.error } };
+    const joined = await joinAsGuest(acc.id, acc.display_name, check.house.id);
+    if (!joined.already) kind = 'joined';
+    membership = { memberId: joined.memberId, householdName: check.house.name };
+  } else {
+    // Back to the household selected last
+    const m = await one<{ id: string; name: string }>(
+      `SELECT m.id, h.name FROM members m JOIN households h ON h.id = m.household_id
+        WHERE m.account_id=$1 ORDER BY m.selected_at DESC, m.id LIMIT 1`, [acc.id]);
+    if (m) membership = { memberId: m.id, householdName: m.name };
   }
-  const householdName = house?.name ?? '';
-  return { result: { ok: true, kind: 'signed_in', householdName }, grant: { memberId: m.id, resident: m.role === 'resident', householdName } };
+  if (!membership) {
+    // Every household of this account was deleted (or it was removed from all of them): start a new one
+    membership = await tx(q => createHousehold(q, acc.id, acc.display_name, timezone));
+    kind = 'created';
+  }
+  await query('UPDATE members SET selected_at=$1 WHERE id=$2', [Date.now(), membership.memberId]);
+  return {
+    result: { ok: true, kind, householdName: membership.householdName },
+    grant: { accountId: acc.id, ...membership, persistent: await isResidentSomewhere(acc.id) },
+  };
 }
 
 /**
- * Hands a new session over. Residents stay signed in across launches; a guest's session lasts for the
- * browser session (web) or the app process (native), and the server copy expires to bound it.
+ * Hands a new session over. An account resident somewhere stays signed in across launches; a guest-only
+ * account's session lasts for the browser session (web) or the app process (native), and the server copy
+ * expires to bound it.
  * - Web (default): HttpOnly cookie, never readable by scripts.
  * - Native apps and other non-web clients send `x-auth-mode: token`: the token comes back in the JSON body,
  *   to be sent as `Authorization: Bearer <token>`. No cookie is set.
  */
 async function signInResponse({ result, grant }: SignInOutcome, tokenMode: boolean) {
   if (!grant) return json(result, result.ok ? 200 : 401);
-  const s = await createSession(grant.memberId, grant.resident);
-  if (tokenMode) return json({ ...result, token: s.token, persistent: grant.resident });
+  const s = await createSession(grant.accountId, grant.memberId, grant.persistent);
+  if (tokenMode) return json({ ...result, token: s.token, persistent: grant.persistent });
   const res = json(result);
   res.headers.append('set-cookie', cookie(SESSION_COOKIE, s.token, { maxAge: s.maxAge }));
-  res.headers.append('set-cookie', grant.resident
+  res.headers.append('set-cookie', grant.persistent
     ? clearCookie(LAST_GUEST_COOKIE, false)
     : cookie(LAST_GUEST_COOKIE, JSON.stringify({ household: grant.householdName }), { maxAge: 365 * 86400, httpOnly: false }));
   return res;
@@ -244,13 +305,18 @@ async function signInResponse({ result, grant }: SignInOutcome, tokenMode: boole
 async function state(me: SessionMember, clock: Clock): Promise<AppState> {
   const h = await householdOf(me);
   const escalated = await escalateOverdue(h.id, clock.today(h.timezone), clock.now);
-  const [members, provisions, messages, fresh] = await Promise.all([
+  const [members, provisions, messages, fresh, households] = await Promise.all([
     query<Member>('SELECT id, household_id, display_name, role, last_read_at FROM members WHERE household_id=$1 ORDER BY display_name', [h.id]),
     query<Provision>('SELECT * FROM provisions WHERE household_id=$1 ORDER BY name', [h.id]),
     query<Message>('SELECT id, sender_name, sender_role, content, created_at FROM messages WHERE household_id=$1 ORDER BY created_at', [h.id]),
     one<Member>('SELECT id, household_id, display_name, role, last_read_at FROM members WHERE id=$1', [me.id]),
+    query<HouseholdChoice>(
+      `SELECT h.id, h.name, m.role FROM members m JOIN households h ON h.id = m.household_id
+        WHERE m.account_id=$1 ORDER BY lower(h.name), h.id`, [me.account_id]),
   ]);
-  return { household: { id: h.id, name: h.name, invite_code: h.invite_code }, members, provisions, messages, me: fresh, escalated };
+  return {
+    household: { id: h.id, name: h.name, invite_code: h.invite_code }, households, members, provisions, messages, me: fresh, escalated,
+  };
 }
 
 function provisionInput(body: Record<string, unknown>) {
@@ -300,17 +366,44 @@ export default async (req: Request, ctx: Context) => {
     }
 
     // Everything else needs a session
-    const me = await sessionMember(sessionToken);
-    if (!me) {
-      if (method === 'GET' && path === '/state') {
-        return json({ household: null, members: [], provisions: [], messages: [], me: null, escalated: [] } satisfies AppState);
+    const isState = method === 'GET' && path === '/state';
+    const me = await sessionMember(sessionToken, { renew: isState });
+    if (!me || !sessionToken) {
+      if (isState) {
+        return json({ household: null, households: [], members: [], provisions: [], messages: [], me: null, escalated: [] } satisfies AppState);
       }
       throw new HttpError(401, 'Session expirée, reconnectez-vous.');
     }
     const hid = me.household_id;
     let m: RegExpMatchArray | null;
 
-    if (method === 'GET' && path === '/state') return json(await state(me, clock));
+    if (isState) {
+      const res = json(await state(me, clock));
+      // Sliding "forever" session: browsers get a fresh 400-day cookie (native apps keep their stored token)
+      if (me.renewed && !bearerToken(req.headers.get('authorization'))) {
+        res.headers.append('set-cookie', cookie(SESSION_COOKIE, sessionToken, { maxAge: RESIDENT_SESSION_DAYS * 86400 }));
+      }
+      return res;
+    }
+
+    // Household switcher: selecting another household of the same account leaves none
+    if (method === 'POST' && path === '/session/household') {
+      const target = typeof body.id === 'string' ? body.id : '';
+      const t = /^[0-9a-f-]{36}$/.test(target)
+        ? await one<{ id: string }>('SELECT id FROM members WHERE account_id=$1 AND household_id=$2', [me.account_id, target])
+        : null;
+      if (!t) throw new HttpError(404, 'Foyer introuvable.');
+      await selectMembership(sessionToken, t.id);
+      return json({ ok: true });
+    }
+    if (method === 'POST' && path === '/households/join') {
+      const ip = ctx.ip ?? req.headers.get('x-nf-client-connection-ip') ?? 'unknown';
+      const check = await checkInvite(str(body.invite, 'Code d’invitation', MAX_INVITE_CODE_LENGTH), ip);
+      if ('error' in check) return json({ ok: false, error: check.error } satisfies JoinResult);
+      const joined = await joinAsGuest(me.account_id, me.display_name, check.house.id);
+      await selectMembership(sessionToken, joined.memberId);
+      return json({ ok: true, householdName: check.house.name, already: joined.already } satisfies JoinResult);
+    }
 
     // Household
     if (method === 'PUT' && path === '/household') {
@@ -319,11 +412,10 @@ export default async (req: Request, ctx: Context) => {
       return json({ ok: true });
     }
     if (method === 'DELETE' && path === '/household') {
+      // The session survives: it falls back to another household of the account, if any
       requireResident(me);
       await query('DELETE FROM households WHERE id=$1', [hid]);
-      const res = json({ ok: true });
-      res.headers.append('set-cookie', clearCookie(SESSION_COOKIE));
-      return res;
+      return json({ ok: true });
     }
 
     // Members

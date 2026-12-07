@@ -5,6 +5,7 @@ import * as db from '../lib/db';
 import { IS_TV } from '../lib/tv';
 import { Btn } from './Btn';
 import { Focusable } from './Focusable';
+import { HouseholdSwitcher } from './HouseholdSwitcher';
 import { MemberBadge } from './MemberBadge';
 import { useStore } from '../lib/store';
 import { C, ui } from '../lib/theme';
@@ -37,7 +38,7 @@ export function ScreenHeader({ focusDownTo }: { focusDownTo?: number | null } = 
     <View>
       <View style={s.header}>
         <View style={{ flex: 1 }}>
-          <Text style={ui.title} numberOfLines={1}>{house.name}</Text>
+          <HouseholdSwitcher focusDownTo={focusDownTo} />
           <View style={s.subRow}>
             <Text style={s.sub}>
               {missing ? `${missing} à acheter` : 'Tout est en stock'} · {dateLabel}{db.getOffset() ? ' 🧪' : ''} ·
