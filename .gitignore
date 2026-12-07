@@ -47,9 +47,13 @@ yarn-error.*
 
 # built APK (published with the web app, not committed)
 public/*.apk
+public/src/
 
 # EAS local signing credentials (passwords) — never committed or uploaded
 credentials.json
+
+# macOS wrapper build output (rebuilt by macos/build.sh)
+macos/build/
 
 # Local tooling (AI assistant, code map): machine-specific, not part of the project
 .claude/
