@@ -52,6 +52,21 @@ function withArmOnly(config) {
   });
 }
 
+/**
+ * Gradle daemon memory: R8 (release minification) runs out of Metaspace with the template's 512 MB once
+ * Firebase / expo-notifications are in, so the build gets a larger heap and Metaspace.
+ */
+const GRADLE_JVM_ARGS = '-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8';
+
+function withGradleMemory(config) {
+  return withGradleProperties(config, cfg => {
+    const item = cfg.modResults.find(p => p.type === 'property' && p.key === 'org.gradle.jvmargs');
+    if (item) item.value = GRADLE_JVM_ARGS;
+    else cfg.modResults.push({ type: 'property', key: 'org.gradle.jvmargs', value: GRADLE_JVM_ARGS });
+    return cfg;
+  });
+}
+
 /** Google TV: launcher entry, banner (assets/tv), and no touchscreen requirement. */
 function withTv(config) {
   config = withAndroidManifest(config, cfg => {
@@ -145,5 +160,5 @@ function withWrapperTimeout(config) {
 }
 
 module.exports = config =>
-  withArtifactory(withWrapperTimeout(withTv(withArmOnly(withReleaseSigning(config)))));
+  withArtifactory(withWrapperTimeout(withTv(withGradleMemory(withArmOnly(withReleaseSigning(config))))));
 module.exports.KEYSTORE_PROPS = KEYSTORE_PROPS;
