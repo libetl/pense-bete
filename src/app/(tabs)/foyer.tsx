@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useState, type ComponentRef } from 'react';
+import { findNodeHandle, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn } from '../../components/Btn';
 import { Focusable } from '../../components/Focusable';
@@ -14,9 +14,19 @@ import { useStore } from '../../lib/store';
 import { C, ui } from '../../lib/theme';
 import { FOCUS_RING, IS_TV } from '../../lib/tv';
 
+type FocusNode = ComponentRef<typeof Pressable>;
+/** Native tag of a node on TV, where D-pad links need it (findNodeHandle throws on the web). */
+const tvTag = (node: FocusNode | null) => (IS_TV && node && findNodeHandle(node)) || null;
+
 export default function FoyerScreen() {
   const { house, members, me, reload, showToast } = useStore();
   const confirm = useConfirm();
+  // TV: down from the invite code goes straight to "☐ Habitant" of the first editable member (the geometric
+  // focus search would land on whatever sits below the right end of the wide code box), and back up again
+  const [codeTag, setCodeTag] = useState<number | null>(null);
+  const [firstRoleTag, setFirstRoleTag] = useState<number | null>(null);
+  const codeRef = useCallback((node: FocusNode | null) => setCodeTag(tvTag(node)), []);
+  const firstRoleRef = useCallback((node: FocusNode | null) => setFirstRoleTag(tvTag(node)), []);
   const [houseName, setHouseName] = useState(house?.name ?? '');
   // Resync the field when another household is shown (React's "adjust state during render" pattern)
   const [shownHouseId, setShownHouseId] = useState(house?.id);
@@ -27,6 +37,7 @@ export default function FoyerScreen() {
   if (!house || !me) return null;
   const renamed = houseName.trim() && houseName.trim() !== house.name;
   const resident = me.role === 'resident';
+  const firstEditableId = resident ? members.find(m => m.id !== me.id)?.id : undefined;
 
   const copyCode = async () => {
     await Clipboard.setStringAsync(house.invite_code);
@@ -100,7 +111,15 @@ export default function FoyerScreen() {
           )}
 
           <Text style={ui.h2}>Code d’invitation</Text>
-          <Focusable style={s.codeBox} focusStyle={s.codeBoxFocus} onPress={copyCode} accessibilityRole="button" accessibilityLabel="Copier le code d'invitation">
+          <Focusable
+            ref={codeRef}
+            style={s.codeBox}
+            focusStyle={s.codeBoxFocus}
+            onPress={copyCode}
+            nextFocusDown={firstRoleTag ?? undefined}
+            accessibilityRole="button"
+            accessibilityLabel="Copier le code d'invitation"
+          >
             <Text style={s.code}>{house.invite_code}</Text>
             <Text style={{ color: C.muted }}>📋 Copier</Text>
           </Focusable>
@@ -126,6 +145,8 @@ export default function FoyerScreen() {
                   {ROLES.map(x => (
                     <Focusable
                       key={x}
+                      ref={m.id === firstEditableId && x === ROLES[0] ? firstRoleRef : undefined}
+                      nextFocusUp={m.id === firstEditableId ? codeTag ?? undefined : undefined}
                       style={s.roleCheck}
                       focusStyle={s.smallFocus}
                       onPress={() => changeRole(m, x)}

@@ -1,15 +1,17 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Btn } from '../components/Btn';
 import { EmojiSelect, EmojiSuggestion } from '../components/EmojiSelect';
+import { Focusable } from '../components/Focusable';
 import * as db from '../lib/db';
 import { CATEGORIES } from '../lib/db';
 import { useConfirm } from '../components/ConfirmDialog';
 import { closeModal } from '../lib/nav';
 import { useStore } from '../lib/store';
 import { ui } from '../lib/theme';
+import { FOCUS_RING, IS_TV, tv } from '../lib/tv';
 
 /** Add a provision, or edit/delete it when opened with `?id=`. */
 export default function ProvisionScreen() {
@@ -24,6 +26,7 @@ export default function ProvisionScreen() {
   // A photo set earlier is kept until an emoji is picked; new photos can no longer be added.
   const [photo, setPhoto] = useState<string | null>(existing?.custom_image_uri ?? null);
   const [autoName, setAutoName] = useState<string | null>(null);
+  const [nameFocused, setNameFocused] = useState(false);
 
   if (!house) return null;
 
@@ -74,14 +77,29 @@ export default function ProvisionScreen() {
           <EmojiSelect value={emoji} category={cat} onChange={pickEmoji} />
 
           <Text style={ui.h2}>Nom</Text>
-          <TextInput style={ui.input} placeholder="Nom" value={name} onChangeText={setName} maxLength={40} />
+          <TextInput
+            style={[ui.input, IS_TV && s.inputTv, IS_TV && nameFocused && s.inputFocus]}
+            placeholder="Nom"
+            value={name}
+            onChangeText={setName}
+            onFocus={() => setNameFocused(true)}
+            onBlur={() => setNameFocused(false)}
+            maxLength={40}
+          />
 
           <Text style={ui.h2}>Catégorie</Text>
           <View style={ui.wrapRow}>
             {CATEGORIES.slice(1).map(x => (
-              <Pressable key={x.id} onPress={() => setCat(x.id)} style={[ui.chip, cat === x.id && ui.chipOn]}>
-                <Text style={{ color: cat === x.id ? '#fff' : '#475569' }}>{x.emoji} {x.label}</Text>
-              </Pressable>
+              <Focusable
+                key={x.id}
+                onPress={() => setCat(x.id)}
+                style={[ui.chip, cat === x.id && ui.chipOn]}
+                focusStyle={s.chipFocus}
+                accessibilityRole="button"
+                accessibilityState={{ selected: cat === x.id }}
+              >
+                <Text style={{ color: cat === x.id ? '#fff' : '#475569', fontSize: tv(14) }}>{x.emoji} {x.label}</Text>
+              </Focusable>
             ))}
           </View>
         </ScrollView>
@@ -95,3 +113,14 @@ export default function ProvisionScreen() {
     </SafeAreaView>
   );
 }
+
+const s = StyleSheet.create({
+  // Thick border from the start, so gaining the focus only changes its colour (no layout jump)
+  inputTv: { fontSize: tv(16), borderWidth: 3 },
+  inputFocus: { borderColor: '#2563EB', backgroundColor: '#EFF6FF' },
+  // Same as the home screen chips: thicker border with padding reduced by the same amount, so the chip keeps
+  // its size and the neighbours don't move; the blue ring stays visible on the pink selected chip too
+  chipFocus: {
+    ...FOCUS_RING, borderWidth: 3, paddingVertical: 6, paddingHorizontal: 12, transform: [{ scale: 1.1 }], zIndex: 1,
+  },
+});
